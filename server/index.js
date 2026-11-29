@@ -17,12 +17,12 @@ const { Pool } = pg;
 
 // ---------- Konfigurasi (lihat .env.example) ----------
 const PORT = Number(process.env.PORT || 3001);
-const ROUTER_BASE_URL = process.env.ROUTER_BASE_URL || process.env.OPENAI_BASE_URL || 'http://localhost:20128/v1';
+const ROUTER_BASE_URL = process.env.ROUTER_BASE_URL || process.env.OPENAI_BASE_URL || 'http://100.112.234.64:20128/v1';
 const ROUTER_API_KEY = process.env.ROUTER_API_KEY || process.env.OPENAI_API_KEY || '';
 const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY || '';
 const ACCESS_CODE = process.env.ACCESS_CODE || '';
-const MODEL_LEADER = process.env.MODEL_LEADER || 'claude-3-5-sonnet-latest';
-const MODEL_TEAM = process.env.MODEL_TEAM || 'claude-3-5-haiku-latest';
+const MODEL_LEADER = process.env.MODEL_LEADER || 'my-combo';
+const MODEL_TEAM = process.env.MODEL_TEAM || 'my-combo';
 const MAX_TOKENS = Number(process.env.MAX_TOKENS || 1500);
 const RATE_PER_MINUTE = Number(process.env.RATE_PER_MINUTE || 15);
 const DAILY_MAX_REQUESTS = Number(process.env.DAILY_MAX_REQUESTS || 300);
