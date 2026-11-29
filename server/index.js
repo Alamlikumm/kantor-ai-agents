@@ -17,7 +17,7 @@ const { Pool } = pg;
 
 // ---------- Konfigurasi (lihat .env.example) ----------
 const PORT = Number(process.env.PORT || 3001);
-const ROUTER_BASE_URL = process.env.ROUTER_BASE_URL || process.env.OPENAI_BASE_URL || 'http://100.112.234.64:20128/v1';
+const ROUTER_BASE_URL = process.env.ROUTER_BASE_URL || process.env.OPENAI_BASE_URL || 'https://router.ai-feihong.my.id/v1';
 const ROUTER_API_KEY = process.env.ROUTER_API_KEY || process.env.OPENAI_API_KEY || '';
 const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY || '';
 const ACCESS_CODE = process.env.ACCESS_CODE || '';
@@ -314,6 +314,7 @@ async function generateAgentReply(agent, messagesOrText, customSystemPrompt = nu
     const resp = await openaiClient.chat.completions.create({
       model,
       max_tokens: MAX_TOKENS,
+      stream: false,
       messages: [
         { role: 'system', content: systemPrompt },
         ...formattedMessages,
