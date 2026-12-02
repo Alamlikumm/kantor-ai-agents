@@ -433,15 +433,25 @@ async function linkVideoToPost(postId, videoUrl, extra = {}) {
   return found;
 }
 
-// Parse tabel storyboard 5-scene dari naskah Victor:
-// | **00:00 - 00:03** | Visual | Overlay | **VO:** "..." |
+// Parse tabel storyboard dari naskah Victor:
+// Mendukung format | **00:00 - 00:07** | ... maupun | **25–30 detik** | ... atau | **0-5s** | ...
 function parseVictorScenes(text = '') {
-  const rows = text.split(/\r?\n/).filter((l) => /^\|\s*\*{0,2}\d{2}:\d{2}\s*-\s*\d{2}:\d{2}/.test(l.trim()));
-  const strip = (s) => s.replace(/<br\s*\/?>/gi, ' ').replace(/\*\*/g, '').replace(/\s+/g, ' ').trim();
+  const timeRangeRe = /(?:\d{1,2}:\d{2}\s*(?:-|–|—|s\/d|sd|to)\s*\d{1,2}:\d{2}|\d{1,3}\s*(?:-|–|—|s\/d|sd|to)\s*\d{1,3}\s*(?:detik|dtk|sec|s)\b)/i;
+  const rows = text.split(/\r?\n/).filter((l) => l.trim().startsWith('|') && timeRangeRe.test(l));
+  const strip = (s) => s
+    .replace(/<br\s*\/?>/gi, ' ')
+    .replace(/<\/?small>/gi, ' ')
+    .replace(/\*\*/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
   return rows.map((row, i) => {
     const cols = row.split('|').slice(1, -1).map((c) => c.trim());
-    const [time = '', visual = '', overlay = '', audio = ''] = cols;
-    const vo = [...audio.matchAll(/"([^"]+)"/g)].map((m) => m[1].trim()).join(' ');
+    const timeIdx = cols.findIndex((c) => timeRangeRe.test(c));
+    const time = timeIdx >= 0 ? cols[timeIdx] : (cols[0] || '');
+    const rest = cols.filter((_, idx) => idx !== timeIdx && !/^scene\s*\d+$/i.test(strip(cols[idx])));
+    const [visual = '', overlay = '', audio = ''] = rest;
+    const voMatches = [...audio.matchAll(/["“]([^"”]+)["”]/g)].map((m) => m[1].trim());
+    const vo = voMatches.length ? voMatches.join(' ') : strip(audio.replace(/^\*\*?(?:VO|Voiceover):?\*\*?\s*/i, ''));
     return {
       scene_number: i + 1,
       time_seconds: strip(time),
@@ -451,6 +461,46 @@ function parseVictorScenes(text = '') {
       voiceover_line: vo,
     };
   });
+}
+
+function parseEndSeconds(timeStr = '') {
+  const str = String(timeStr);
+  const mmss = [...str.matchAll(/(\d{1,2}):(\d{2})/g)];
+  if (mmss.length) {
+    const last = mmss[mmss.length - 1];
+    return Number(last[1]) * 60 + Number(last[2]);
+  }
+  const secRange = str.match(/(\d{1,3})\s*(?:-|–|—|s\/d|sd|to)\s*(\d{1,3})\s*(?:detik|dtk|sec|s)?/i);
+  if (secRange) return Number(secRange[2]);
+  return 0;
+}
+
+function extractDurationSeconds(scenes = [], scriptText = '', userPrompt = '') {
+  if (scenes.length > 0) {
+    const endSec = Math.max(...scenes.map((s) => parseEndSeconds(s.time_seconds)));
+    if (endSec > 0) return endSec;
+  }
+  const combined = `${userPrompt}\n${scriptText}`;
+  const durMatch = combined.match(/(?:durasi|duration)[^0-9\n]{0,15}(\d{1,3})\s*(?:detik|dtk|s\b|sec)/i)
+    || combined.match(/\b(\d{1,3})\s*detik\b/i);
+  if (durMatch) {
+    const n = Number(durMatch[1]);
+    if (n >= 5 && n <= 300) return n;
+  }
+  return 25;
+}
+
+function extractScriptMetadata(text = '', userPrompt = '') {
+  const scenes = parseVictorScenes(text);
+  const voFromScenes = scenes.map((s) => s.voiceover_line).filter(Boolean);
+  const voFromLabels = [...text.matchAll(/(?:\*\*VO:\*\*|VO:|Voiceover:)\s*["“]([^"”]+)["”]/gi)].map((m) => m[1]?.trim()).filter(Boolean);
+  const fullVO = voFromScenes.length > 0
+    ? voFromScenes.join(' ')
+    : (voFromLabels.length > 0 ? voFromLabels.join(' ') : null);
+  const hookMatch = text.match(/⚡\s*([^⚡\n\r]+?)\s*⚡/) || text.match(/(?:\*\*Hook:\*\*|Hook:)\s*([^\n\r]+)/i);
+  const hook = hookMatch ? hookMatch[1].replace(/[*_]/g, '').trim() : '';
+  const durationSeconds = extractDurationSeconds(scenes, text, userPrompt);
+  return { scenes, fullVO, hook, durationSeconds };
 }
 
 // Terjemahkan visual cue (Bahasa Indonesia) → prompt video AI Bahasa Inggris via LLM.
@@ -1388,10 +1438,17 @@ app.post('/api/pipeline/upload-video', async (req, res) => {
   }
 });
 
-// 4d. Endpoint Kirim Naskah & 5-Scene Prompt Video AI ke n8n (Production Pipeline)
+// 4d. Endpoint Kirim Naskah & Prompt Video AI ke n8n (Production Pipeline)
 app.post('/api/pipeline/send-to-n8n', async (req, res) => {
   try {
-    const { postId = 1795490268558, customWebhookUrl = '', productImageUrl: productImageUrlInput = '', product_image_url: productImageUrlSnake = '' } = req.body || {};
+    const {
+      postId = 1795490268558,
+      customWebhookUrl = '',
+      productImageUrl: productImageUrlInput = '',
+      product_image_url: productImageUrlSnake = '',
+      victorScript = '',
+      userPrompt = '',
+    } = req.body || {};
     let post = null;
     try {
       const r = await pgPool.query('SELECT * FROM social_posts WHERE id = $1', [Number(postId)]);
@@ -1402,8 +1459,10 @@ app.post('/api/pipeline/send-to-n8n', async (req, res) => {
     }
 
     const victorData = findVictorScriptInTasks(post?.topic || '');
+    const liveScript = String(victorScript || '').trim();
+    const rawScript = liveScript || victorData?.rawResult || '';
     const webhookUrl = req.body?.copyOnly ? '' : (customWebhookUrl || process.env.N8N_VIDEO_WEBHOOK_URL || process.env.N8N_WEBHOOK_URL || '');
-    const productName = 'Navigate LED Flood Light 400W IP65 Outdoor';
+    const productName = post?.topic || 'Navigate LED Flood Light 400W IP65 Outdoor';
     const productImageUrl = getProductImageUrl({ productImageUrl: productImageUrlInput, product_image_url: productImageUrlSnake }, post);
 
     const defaultScenes = [
@@ -1454,14 +1513,17 @@ app.post('/api/pipeline/send-to-n8n', async (req, res) => {
       }
     ];
 
-    // Pakai storyboard asli dari naskah Victor (website = otak); fallback ke template default
+    // Pakai storyboard asli dari chat Victor terbaru (atau task Victor); fallback ke template default hanya jika belum ada naskah
+    const meta = extractScriptMetadata(rawScript, userPrompt);
     let scenes = defaultScenes;
     let sceneSource = 'default_template';
-    const victorScenes = parseVictorScenes(victorData?.rawResult || '');
-    if (victorScenes.length) {
-      const prompts = await buildEnglishVideoPrompts(victorScenes, productName);
-      scenes = victorScenes.map((sc, i) => ({ ...sc, ai_video_prompt_en: prompts[i] }));
-      sceneSource = 'victor_storyboard';
+    if (meta.scenes.length) {
+      const prompts = await buildEnglishVideoPrompts(meta.scenes, productName);
+      scenes = meta.scenes.map((sc, i) => ({ ...sc, ai_video_prompt_en: prompts[i] }));
+      sceneSource = liveScript ? 'victor_chat' : 'victor_storyboard';
+    } else if (liveScript) {
+      scenes = [];
+      sceneSource = 'victor_chat_raw';
     }
 
     const baseUrl = publicBaseUrl(req);
@@ -1475,9 +1537,10 @@ app.post('/api/pipeline/send-to-n8n', async (req, res) => {
       product_image_url: productImageUrl || null,
       target_platform: 'Facebook Reels & Instagram Reels (9:16)',
       scene_source: sceneSource,
-      total_duration_seconds: 25,
-      hook: victorData?.hook || '⚡ NAVIGATE 400W: GELAP JADI SIANG! ⚡',
-      full_voiceover_script: victorData?.voiceover || 'Lampu sorot biasa mati kutu di area seluas ini? Liat ini! Boom! Seketika gelap gulita langsung berubah jadi siang benderang! Didukung 8 Modul Chip COB bertenaga 400 Watt, sorotannya padat, tajam, dan merata ke segala penjuru! Disemprot air badai bertekanan tinggi? Sertifikasi IP65 memastikan nol bocor dan nol konslet! Bodi aluminium die-cast kokoh dengan heatsink sirip tebal untuk buang panas maksimal. Dapatkan penawaran proyek sekarang. Hubungi tim sales kami untuk penawaran terbaik!',
+      total_duration_seconds: meta.durationSeconds,
+      hook: meta.hook || victorData?.hook || '⚡ NAVIGATE 400W: GELAP JADI SIANG! ⚡',
+      full_voiceover_script: meta.fullVO || victorData?.voiceover || (liveScript ? '' : 'Lampu sorot biasa mati kutu di area seluas ini? Liat ini! Boom! Seketika gelap gulita langsung berubah jadi siang benderang! Didukung 8 Modul Chip COB bertenaga 400 Watt, sorotannya padat, tajam, dan merata ke segala penjuru! Disemprot air badai bertekanan tinggi? Sertifikasi IP65 memastikan nol bocor dan nol konslet! Bodi aluminium die-cast kokoh dengan heatsink sirip tebal untuk buang panas maksimal. Dapatkan penawaran proyek sekarang. Hubungi tim sales kami untuk penawaran terbaik!'),
+      raw_script: liveScript || undefined,
       facebook_ad_copy: post?.draft_nadia || post?.final_content || victorData?.adCopy || '',
       verified_specs: [
         'Daya: 400 Watt (8 Modul Chip COB)',

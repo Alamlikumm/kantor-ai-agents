@@ -561,18 +561,15 @@ export function createPanel({ onSelect, onClose, onStatus, onNeedCode, isDemo })
           <div style="font-weight:700;color:#15803d;font-size:13px;display:flex;align-items:center;gap:6px;">
             <span style="font-size:18px;">🎬</span> Studio Produksi Video Victor · Pipeline n8n
           </div>
-          <span style="font-size:10.5px;background:#dcfce7;color:#166534;padding:3px 8px;border-radius:99px;font-weight:700;">Naskah 5-Scene Terverifikasi</span>
+          <span style="font-size:10.5px;background:#dcfce7;color:#166534;padding:3px 8px;border-radius:99px;font-weight:700;">Paket Konten Siap Salin</span>
         </div>
         <p style="font-size:11.5px;color:#334155;margin:0 0 10px 0;line-height:1.45;">
-          <b>Alur:</b> (1) Salin paket konten di bawah ➔ (2) tempel ke AI pembuat video pilihan Bos Ridho ➔ (3) unggah MP4 hasilnya di <b>Meja Agnes</b> ➔ (4) klik <b>APPROVE &amp; PUBLISH</b>, n8n yang otomatis posting ke Facebook/Instagram.
+          <b>Alur:</b> (1) Salin paket konten di bawah ➔ (2) tempel ke AI pembuat video pilihan Bos Ridho (misal Google Flow) ➔ (3) unggah MP4 hasilnya di <b>Meja Agnes</b> ➔ (4) klik <b>APPROVE &amp; PUBLISH</b>, n8n yang otomatis posting ke Facebook/Instagram.
         </p>
 
         <div style="display:flex;gap:8px;margin-bottom:8px;flex-wrap:wrap;">
-          <button type="button" id="btn-victor-copy-pack" style="flex:2;min-width:180px;padding:10px 14px;background:#2563eb;color:#fff;border:none;border-radius:8px;font-weight:700;font-size:12px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;box-shadow:0 2px 6px rgba(37,99,235,0.3);">
+          <button type="button" id="btn-victor-copy-pack" style="flex:1;min-width:180px;padding:10px 14px;background:#2563eb;color:#fff;border:none;border-radius:8px;font-weight:700;font-size:12px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;box-shadow:0 2px 6px rgba(37,99,235,0.3);">
             📋 Salin Paket Konten (Naskah + Prompt Scene)
-          </button>
-          <button type="button" id="btn-victor-copy-payload" style="padding:10px 12px;background:#f1f5f9;color:#334155;border:1px solid #cbd5e1;border-radius:8px;font-weight:700;font-size:11px;cursor:pointer;white-space:nowrap;">
-            📋 Salin JSON
           </button>
         </div>
 
@@ -596,7 +593,6 @@ export function createPanel({ onSelect, onClose, onStatus, onNeedCode, isDemo })
       `;
 
       const btnN8n = card.querySelector('#btn-victor-send-n8n');
-      const btnCopyPayload = card.querySelector('#btn-victor-copy-payload');
       const n8nStatus = card.querySelector('#victor-n8n-status');
       let cachedPayload = null;
 
@@ -654,48 +650,51 @@ export function createPanel({ onSelect, onClose, onStatus, onNeedCode, isDemo })
       const btnCopyPack = card.querySelector('#btn-victor-copy-pack');
       btnCopyPack?.addEventListener('click', async () => {
         const label = btnCopyPack.innerHTML;
+        btnCopyPack.disabled = true;
+        btnCopyPack.innerText = '⏳ Menyiapkan Paket Konten...';
         try {
+          const victorHistory = getHistory('victor') || [];
+          const lastAssistantMsg = [...victorHistory].reverse().find((m) => m.role === 'assistant')?.content || '';
+          const lastUserMsg = [...victorHistory].reverse().find((m) => m.role === 'user')?.content || '';
           const res = await fetch('/api/pipeline/send-to-n8n', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'x-access-code': getCode() },
-            body: JSON.stringify({ postId, copyOnly: true }),
+            body: JSON.stringify({
+              postId,
+              copyOnly: true,
+              victorScript: lastAssistantMsg,
+              userPrompt: lastUserMsg,
+            }),
           });
           const d = await res.json();
           const p = d.payload;
           if (!p) throw new Error(d.error || 'payload kosong');
           cachedPayload = p;
-          const scenes = (p.scenes || []).map((s) =>
-            `SCENE ${s.scene_number} (${s.time_seconds}) - ${s.scene_title}\nVisual: ${s.action_id}\nPrompt AI Video (EN): ${s.ai_video_prompt_en}\nTeks Overlay: ${s.overlay_text}\nVoiceover: ${s.voiceover_line}`
-          ).join('\n\n');
-          const text = `PAKET KONTEN VIDEO - ${p.product_name}\nPlatform: ${p.target_platform} | Durasi: ${p.total_duration_seconds} detik\nHook: ${p.hook}\n\n=== 5 SCENE ===\n${scenes}\n\n=== NASKAH VOICEOVER LENGKAP ===\n${p.full_voiceover_script}\n\n=== CAPTION / AD COPY ===\n${p.facebook_ad_copy}`;
-          await navigator.clipboard.writeText(text);
+          let bodyText = '';
+          if (p.scenes && p.scenes.length > 0) {
+            const scenes = p.scenes.map((s) =>
+              `SCENE ${s.scene_number} (${s.time_seconds}) - ${s.scene_title}\nVisual: ${s.action_id}\nPrompt AI Video (EN): ${s.ai_video_prompt_en}\nTeks Overlay: ${s.overlay_text}\nVoiceover: ${s.voiceover_line}`
+            ).join('\n\n');
+            bodyText = `=== ${p.scenes.length} SCENE ===\n${scenes}`;
+          } else if (p.raw_script) {
+            bodyText = `=== NASKAH & BREAKDOWN SCENE ===\n${p.raw_script}`;
+          }
+          const parts = [
+            `PAKET KONTEN VIDEO - ${p.product_name}`,
+            `Platform: ${p.target_platform} | Durasi: ${p.total_duration_seconds} detik`,
+            p.hook ? `Hook: ${p.hook}` : '',
+            bodyText,
+            p.full_voiceover_script ? `=== NASKAH VOICEOVER LENGKAP ===\n${p.full_voiceover_script}` : '',
+            p.facebook_ad_copy ? `=== CAPTION / AD COPY ===\n${p.facebook_ad_copy}` : '',
+          ].filter(Boolean);
+          await navigator.clipboard.writeText(parts.join('\n\n'));
           btnCopyPack.innerText = '✅ Paket Tersalin! Tempel ke AI Video';
         } catch (e) {
           btnCopyPack.innerText = '❌ Gagal Salin: ' + e.message;
+        } finally {
+          btnCopyPack.disabled = false;
         }
         setTimeout(() => { btnCopyPack.innerHTML = label; }, 2500);
-      });
-
-      btnCopyPayload?.addEventListener('click', async () => {
-        try {
-          if (!cachedPayload) {
-            const res = await fetch('/api/pipeline/send-to-n8n', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json', 'x-access-code': getCode() },
-              body: JSON.stringify({ postId }),
-            });
-            const d = await res.json();
-            cachedPayload = d.payload;
-          }
-          if (cachedPayload && navigator.clipboard) {
-            await navigator.clipboard.writeText(JSON.stringify(cachedPayload, null, 2));
-            btnCopyPayload.innerText = '✅ Tersalin!';
-            setTimeout(() => { btnCopyPayload.innerText = '📋 Salin JSON n8n'; }, 2000);
-          }
-        } catch {
-          btnCopyPayload.innerText = '❌ Gagal Salin';
-          setTimeout(() => { btnCopyPayload.innerText = '📋 Salin JSON n8n'; }, 2000);
-        }
       });
 
       const btn = card.querySelector('#btn-victor-render-direct');
