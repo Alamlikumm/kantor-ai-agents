@@ -372,6 +372,7 @@ async function searchGoogleDriveAssets(query = '', limit = 12) {
     .sort((a, b) => b.score - a.score)
     .slice(0, limit)
     .map(({ f }) => ({
+      id: f.id,
       name: f.name,
       path: f.path,
       mimeType: f.mimeType,
@@ -386,6 +387,29 @@ async function searchGoogleDriveAssets(query = '', limit = 12) {
     })),
     files: rankedFiles,
   };
+}
+
+async function fetchDriveThumbnailsAsDataUrls(files = [], maxCount = 8) {
+  const imageFiles = files.filter((f) => f?.id && /^image\//i.test(f.mimeType || '')).slice(0, maxCount);
+  if (!imageFiles.length) return [];
+  const results = await Promise.all(
+    imageFiles.map(async (f) => {
+      try {
+        const res = await fetch(`https://drive.google.com/thumbnail?id=${encodeURIComponent(f.id)}&sz=w512`, {
+          redirect: 'follow',
+          signal: AbortSignal.timeout(4500),
+        });
+        if (!res.ok) return null;
+        const ct = res.headers.get('content-type') || 'image/jpeg';
+        if (!ct.startsWith('image/')) return null;
+        const buf = Buffer.from(await res.arrayBuffer());
+        return { ...f, dataUrl: `data:${ct};base64,${buf.toString('base64')}` };
+      } catch {
+        return null;
+      }
+    })
+  );
+  return results.filter(Boolean);
 }
 
 async function getSupabaseAssetDocs() {
@@ -1038,8 +1062,45 @@ app.post('/api/chat', requireAccess, rateLimit, dailyCap, async (req, res) => {
   try {
     let sysPrompt = buildSystemPrompt(agent);
     const lastUser = messages[messages.length - 1]?.content || '';
-    const knowledge = await buildSeanKnowledgeContext(lastUser, agent.id);
+    const recentUserContext = messages
+      .filter((m) => m.role === 'user')
+      .slice(-2)
+      .map((m) => m.content)
+      .join(' ');
+    const knowledge = await buildSeanKnowledgeContext(recentUserContext || lastUser, agent.id);
     if (knowledge) sysPrompt += '\n\n' + knowledge;
+
+    // Jika user meminta foto/referensi produk, lampirkan thumbnail Google Drive ke Vision model
+    // agar AI benar-benar memeriksa tulisan watt (mis. 400W vs 600W) & fisik produk di dalam foto
+    let chatMessages = messages;
+    const isAskingPhoto = /foto|gambar|referensi|reference|aset|visual|salah|cek produk|watt|\b\d{2,4}w\b/i.test(lastUser);
+    if (openaiClient && isAskingPhoto && GOOGLE_DRIVE_API_KEY) {
+      const driveCandidates = await searchGoogleDriveAssets(recentUserContext || lastUser, 8);
+      const thumbs = await fetchDriveThumbnailsAsDataUrls(driveCandidates.files, 8);
+      if (thumbs.length > 0) {
+        const visionParts = [
+          {
+            type: 'text',
+            text: `${lastUser}\n\n[INSTRUKSI VERIFIKASI VISUAL WAJIB]: Periksa setiap foto kandidat di bawah ini secara visual (baca teks watt seperti 400W/600W/200W, hitung jumlah modul COB, dan cek sudut foto depan/belakang/samping). HANYA rekomendasikan link foto yang benar-benar cocok dengan watt/produk yang diminta user. Jika sebuah foto ternyata berbeda watt (misal di kaca tertulis 600W padahal user minta 400W), JANGAN berikan sebagai 400W — sebutkan secara jujur watt yang terlihat di tiap foto.`,
+          },
+        ];
+        thumbs.forEach((f, idx) => {
+          visionParts.push({
+            type: 'text',
+            text: `Kandidat #${idx + 1}: [${f.path}] ${f.name} | Lihat: ${f.viewUrl} | Direct Image: ${f.directUrl}`,
+          });
+          visionParts.push({
+            type: 'image_url',
+            image_url: { url: f.dataUrl, detail: 'auto' },
+          });
+        });
+        chatMessages = [
+          ...messages.slice(0, -1),
+          { role: 'user', content: visionParts },
+        ];
+        console.log(`[vision-verify] Melampirkan ${thumbs.length} thumbnail Google Drive ke ${agent.id}`);
+      }
+    }
 
     let fullText = '';
 
@@ -1053,13 +1114,13 @@ app.post('/api/chat', requireAccess, rateLimit, dailyCap, async (req, res) => {
         await sleep(25);
       }
     } else if (openaiClient) {
-      // 9router (OpenAI-compatible streaming)
+      // 9router / xKiro (OpenAI-compatible streaming + Vision)
       stream = await openaiClient.chat.completions.create({
         model: agent.leader ? MODEL_LEADER : MODEL_TEAM,
         max_tokens: MAX_TOKENS,
         messages: [
           { role: 'system', content: sysPrompt },
-          ...messages,
+          ...chatMessages,
         ],
         stream: true,
       });
