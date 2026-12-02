@@ -495,6 +495,35 @@ export function createPanel({ onSelect, onClose, onStatus, onNeedCode, isDemo })
         }
       } catch { }
 
+      const getLatestVictorText = () => {
+        const victorHistory = getHistory('victor') || [];
+        return [...victorHistory].reverse().find((m) => m.role === 'assistant')?.content?.trim() || '';
+      };
+
+      const extractPromptBlocks = (md) => {
+        const blocks = [];
+        const re = /#{1,6}\s*([^\n]*prompt[^\n]*)\r?\n+```[a-zA-Z0-9_-]*\r?\n([\s\S]*?)```/gi;
+        let m;
+        while ((m = re.exec(md)) !== null) {
+          const title = m[1].replace(/[*_`]/g, '').trim();
+          const body = m[2].trim();
+          if (body) blocks.push({ title, body });
+        }
+        return blocks;
+      };
+
+      const latestVictorText = getLatestVictorText();
+      const promptBlocks = extractPromptBlocks(latestVictorText);
+      const promptButtonsHtml = promptBlocks.length
+        ? `<div id="victor-scene-buttons" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+            ${promptBlocks.map((b, i) => `
+              <button type="button" class="btn-victor-scene-prompt" data-idx="${i}" style="flex:1;min-width:130px;padding:8px 10px;background:#0f766e;color:#fff;border:none;border-radius:8px;font-weight:700;font-size:11.5px;cursor:pointer;">
+                📋 ${b.title.replace(/^Prompt\s*(Google\s*Flow\s*[-–—]?\s*)?/i, 'Prompt ')}
+              </button>
+            `).join('')}
+          </div>`
+        : '';
+
       const card = document.createElement('div');
       card.className = 'victor-video-card';
       card.style.cssText = 'margin:14px 0 10px 0;padding:14px;background:#f0fdf4;border:1.5px solid #22c55e;border-radius:12px;box-shadow:0 4px 12px rgba(34,197,94,0.12);';
@@ -502,17 +531,19 @@ export function createPanel({ onSelect, onClose, onStatus, onNeedCode, isDemo })
       card.innerHTML = `
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">
           <div style="font-weight:700;color:#15803d;font-size:13px;display:flex;align-items:center;gap:6px;">
-            <span style="font-size:18px;">🎬</span> Studio Produksi Video Victor · Pipeline n8n
+            <span style="font-size:18px;">🎬</span> Studio Produksi Video Victor
           </div>
-          <span style="font-size:10.5px;background:#dcfce7;color:#166534;padding:3px 8px;border-radius:99px;font-weight:700;">Paket Konten Siap Salin</span>
+          <span style="font-size:10.5px;background:#dcfce7;color:#166534;padding:3px 8px;border-radius:99px;font-weight:700;">Sesuai Chat Terbaru</span>
         </div>
         <p style="font-size:11.5px;color:#334155;margin:0 0 10px 0;line-height:1.45;">
-          <b>Alur:</b> (1) Salin paket konten di bawah ➔ (2) tempel ke AI pembuat video pilihan Bos Ridho (misal Google Flow) ➔ (3) unggah MP4 hasilnya di <b>Meja Agnes</b> ➔ (4) klik <b>APPROVE &amp; PUBLISH</b>, n8n yang otomatis posting ke Facebook/Instagram.
+          <b>Alur:</b> (1) Salin prompt/naskah terbaru Victor di bawah ➔ (2) tempel ke Google Flow / AI pembuat video ➔ (3) unggah MP4 hasilnya di <b>Meja Agnes</b> ➔ (4) klik <b>APPROVE &amp; PUBLISH</b>, n8n yang otomatis posting ke Facebook/Instagram.
         </p>
+
+        ${promptButtonsHtml}
 
         <div style="display:flex;gap:8px;margin-bottom:8px;flex-wrap:wrap;">
           <button type="button" id="btn-victor-copy-pack" style="flex:1;min-width:180px;padding:10px 14px;background:#2563eb;color:#fff;border:none;border-radius:8px;font-weight:700;font-size:12px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;box-shadow:0 2px 6px rgba(37,99,235,0.3);">
-            📋 Salin Paket Konten (Naskah + Prompt Scene)
+            📋 Salin Paket Konten Lengkap (Sesuai Chat Victor)
           </button>
         </div>
 
@@ -535,107 +566,32 @@ export function createPanel({ onSelect, onClose, onStatus, onNeedCode, isDemo })
         </details>
       `;
 
-      const btnN8n = card.querySelector('#btn-victor-send-n8n');
-      const n8nStatus = card.querySelector('#victor-n8n-status');
-      let cachedPayload = null;
-
-      btnN8n?.addEventListener('click', async () => {
-        btnN8n.disabled = true;
-        btnN8n.style.opacity = '0.7';
-        btnN8n.innerHTML = '⏳ Menyiapkan & Mengirim Prompt 5-Scene ke n8n...';
-        if (n8nStatus) {
-          n8nStatus.style.display = 'block';
-          n8nStatus.style.background = '#eff6ff';
-          n8nStatus.style.border = '1px solid #bfdbfe';
-          n8nStatus.style.color = '#1e40af';
-          n8nStatus.innerText = 'Mengemas 5 Scene Naskah + Prompt Kling AI/Runway + Voiceover ke n8n Webhook...';
-        }
-
-        try {
-          const res = await fetch('/api/pipeline/send-to-n8n', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'x-access-code': getCode() },
-            body: JSON.stringify({ postId }),
-          });
-          const d = await res.json();
-          cachedPayload = d.payload;
-          btnN8n.disabled = false;
-          btnN8n.style.opacity = '1';
-          btnN8n.style.background = '#059669';
-          btnN8n.innerHTML = '✅ Berhasil Dikirim ke n8n!';
-
-          if (n8nStatus) {
-            n8nStatus.style.background = '#f0fdf4';
-            n8nStatus.style.border = '1.5px solid #22c55e';
-            n8nStatus.style.color = '#15803d';
-            n8nStatus.innerHTML = `
-              <strong>🚀 Naskah & 5-Scene Prompt Video AI Berhasil Dikemas!</strong><br>
-              Status: <b>${d.webhookStatus}</b><br>
-              <span style="font-size:11px;color:#334155;">
-                AI Video Generator di n8n (Kling AI / Runway) sedang memproses adegan gerak (air semprot, saklar ON, heatsink). Setelah selesai, video otomatis muncul di <b>Meja Agnes</b> untuk ditinjau & di-approve!
-              </span>
-            `;
+      card.querySelectorAll('.btn-victor-scene-prompt').forEach((sceneBtn) => {
+        sceneBtn.addEventListener('click', async () => {
+          const idx = Number(sceneBtn.dataset.idx);
+          const item = promptBlocks[idx];
+          if (!item) return;
+          const oldLabel = sceneBtn.innerHTML;
+          try {
+            await navigator.clipboard.writeText(item.body);
+            sceneBtn.innerText = '✅ Tersalin!';
+          } catch {
+            sceneBtn.innerText = '❌ Gagal Salin';
           }
-        } catch (err) {
-          btnN8n.disabled = false;
-          btnN8n.style.opacity = '1';
-          btnN8n.style.background = '#dc2626';
-          btnN8n.innerHTML = '❌ Gagal Mengirim ke n8n';
-          if (n8nStatus) {
-            n8nStatus.style.background = '#fef2f2';
-            n8nStatus.style.border = '1px solid #fecaca';
-            n8nStatus.style.color = '#991b1b';
-            n8nStatus.innerText = err.message;
-          }
-        }
+          setTimeout(() => { sceneBtn.innerHTML = oldLabel; }, 2000);
+        });
       });
 
       const btnCopyPack = card.querySelector('#btn-victor-copy-pack');
       btnCopyPack?.addEventListener('click', async () => {
         const label = btnCopyPack.innerHTML;
-        btnCopyPack.disabled = true;
-        btnCopyPack.innerText = '⏳ Menyiapkan Paket Konten...';
         try {
-          const victorHistory = getHistory('victor') || [];
-          const lastAssistantMsg = [...victorHistory].reverse().find((m) => m.role === 'assistant')?.content || '';
-          const lastUserMsg = [...victorHistory].reverse().find((m) => m.role === 'user')?.content || '';
-          const res = await fetch('/api/pipeline/send-to-n8n', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'x-access-code': getCode() },
-            body: JSON.stringify({
-              postId,
-              copyOnly: true,
-              victorScript: lastAssistantMsg,
-              userPrompt: lastUserMsg,
-            }),
-          });
-          const d = await res.json();
-          const p = d.payload;
-          if (!p) throw new Error(d.error || 'payload kosong');
-          cachedPayload = p;
-          let bodyText = '';
-          if (p.scenes && p.scenes.length > 0) {
-            const scenes = p.scenes.map((s) =>
-              `SCENE ${s.scene_number} (${s.time_seconds}) - ${s.scene_title}\nVisual: ${s.action_id}\nPrompt AI Video (EN): ${s.ai_video_prompt_en}\nTeks Overlay: ${s.overlay_text}\nVoiceover: ${s.voiceover_line}`
-            ).join('\n\n');
-            bodyText = `=== ${p.scenes.length} SCENE ===\n${scenes}`;
-          } else if (p.raw_script) {
-            bodyText = `=== NASKAH & BREAKDOWN SCENE ===\n${p.raw_script}`;
-          }
-          const parts = [
-            `PAKET KONTEN VIDEO - ${p.product_name}`,
-            `Platform: ${p.target_platform} | Durasi: ${p.total_duration_seconds} detik`,
-            p.hook ? `Hook: ${p.hook}` : '',
-            bodyText,
-            p.full_voiceover_script ? `=== NASKAH VOICEOVER LENGKAP ===\n${p.full_voiceover_script}` : '',
-            p.facebook_ad_copy ? `=== CAPTION / AD COPY ===\n${p.facebook_ad_copy}` : '',
-          ].filter(Boolean);
-          await navigator.clipboard.writeText(parts.join('\n\n'));
-          btnCopyPack.innerText = '✅ Paket Tersalin! Tempel ke AI Video';
+          const latestText = getLatestVictorText();
+          if (!latestText) throw new Error('Belum ada balasan naskah dari Victor di chat.');
+          await navigator.clipboard.writeText(latestText);
+          btnCopyPack.innerText = '✅ Naskah Victor Tersalin!';
         } catch (e) {
           btnCopyPack.innerText = '❌ Gagal Salin: ' + e.message;
-        } finally {
-          btnCopyPack.disabled = false;
         }
         setTimeout(() => { btnCopyPack.innerHTML = label; }, 2500);
       });
@@ -741,7 +697,10 @@ export function createPanel({ onSelect, onClose, onStatus, onNeedCode, isDemo })
       });
       setHistory(id, [...sent, { role: 'assistant', content: full }]);
       live.delete(id);
-      if (l.el && currentId === id) l.el.querySelector('.bubble').innerHTML = renderMarkdown(full);
+      if (l.el && currentId === id) {
+        l.el.querySelector('.bubble').innerHTML = renderMarkdown(full);
+        if (id === 'victor') loadVictorRenderCard();
+      }
       onStatus(id, 'done');
     } catch (err) {
       live.delete(id);
