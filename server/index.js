@@ -176,6 +176,7 @@ async function supabaseFetch(path) {
         apikey: SUPABASE_KEY,
         Authorization: `Bearer ${SUPABASE_KEY}`,
       },
+      signal: AbortSignal.timeout(6000),
     });
     if (!res.ok) {
       console.warn(`[supabase] ${path} returned status ${res.status}`);
@@ -267,7 +268,7 @@ async function listDriveFolder(folderId, pageSize = 50) {
     const q = encodeURIComponent(`'${folderId}' in parents and trashed=false`);
     const fields = encodeURIComponent('files(id,name,mimeType)');
     const url = `https://www.googleapis.com/drive/v3/files?q=${q}&fields=${fields}&pageSize=${pageSize}&key=${encodeURIComponent(GOOGLE_DRIVE_API_KEY)}`;
-    const res = await fetch(url);
+    const res = await fetch(url, { signal: AbortSignal.timeout(6000) });
     if (!res.ok) return [];
     const data = await res.json();
     const files = Array.isArray(data?.files) ? data.files : [];
@@ -406,6 +407,7 @@ async function listSupabaseStorageFiles(bucket = process.env.SUPABASE_PRODUCT_IM
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({ prefix: '', limit: 100 }),
+      signal: AbortSignal.timeout(6000),
     });
     if (!res.ok) return [];
     const data = await res.json();
@@ -1018,12 +1020,18 @@ app.post('/api/chat', requireAccess, rateLimit, dailyCap, async (req, res) => {
     Connection: 'keep-alive',
     'X-Accel-Buffering': 'no',
   });
+  res.flushHeaders?.();
+  res.write(': connected\n\n');
   const send = (obj) => res.write(`data: ${JSON.stringify(obj)}\n\n`);
 
   let closed = false;
   let stream = null;
+  const keepAlive = setInterval(() => {
+    if (!closed) res.write(': keepalive\n\n');
+  }, 10000);
   res.on('close', () => {
     closed = true;
+    clearInterval(keepAlive);
     if (stream && typeof stream.abort === 'function') stream.abort();
   });
 
@@ -1096,6 +1104,7 @@ app.post('/api/chat', requireAccess, rateLimit, dailyCap, async (req, res) => {
       send({ error: friendlyError(err) });
     }
   } finally {
+    clearInterval(keepAlive);
     res.end();
   }
 });
