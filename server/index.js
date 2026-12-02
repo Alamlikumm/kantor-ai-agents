@@ -251,13 +251,188 @@ async function getSupabaseProspectLeads(status = '', limit = 10) {
   return (await supabaseFetch(path)) || [];
 }
 
-async function buildSeanKnowledgeContext(userMessage = '') {
+// ---------- Google Drive Integration (Foto & Video Produk Resmi Navigate) ----------
+const GOOGLE_DRIVE_API_KEY = process.env.GOOGLE_DRIVE_API_KEY || '';
+const GOOGLE_DRIVE_FOLDER_IDS = (process.env.GOOGLE_DRIVE_FOLDER_IDS || '1Mwwm5SBK_c9RrQlbFXDkEM79Gny5NYuZ,1sRJCUvpwPZBI5IEkDTumtG1tZYSezab8')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+
+const driveListCache = new Map();
+async function listDriveFolder(folderId, pageSize = 50) {
+  if (!GOOGLE_DRIVE_API_KEY || !folderId) return [];
+  const cached = driveListCache.get(folderId);
+  if (cached && Date.now() - cached.ts < 10 * 60 * 1000) return cached.files;
+  try {
+    const q = encodeURIComponent(`'${folderId}' in parents and trashed=false`);
+    const fields = encodeURIComponent('files(id,name,mimeType)');
+    const url = `https://www.googleapis.com/drive/v3/files?q=${q}&fields=${fields}&pageSize=${pageSize}&key=${encodeURIComponent(GOOGLE_DRIVE_API_KEY)}`;
+    const res = await fetch(url);
+    if (!res.ok) return [];
+    const data = await res.json();
+    const files = Array.isArray(data?.files) ? data.files : [];
+    driveListCache.set(folderId, { ts: Date.now(), files });
+    return files;
+  } catch (err) {
+    console.error('[gdrive list error]', err.message);
+    return [];
+  }
+}
+
+async function searchGoogleDriveAssets(query = '', limit = 12) {
+  if (!GOOGLE_DRIVE_API_KEY || !GOOGLE_DRIVE_FOLDER_IDS.length) return { folders: [], files: [] };
+  const stopWords = new Set(['foto', 'gambar', 'produk', 'lampu', 'navigate', 'tolong', 'minta', 'buat', 'video', 'cari', 'lihat', 'ambil', 'yang', 'dari', 'untuk', 'dan', 'atau', 'dengan', 'real', 'asli', 'resmi']);
+  const tokens = String(query || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s.-]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 2 && !stopWords.has(w));
+
+  const rootLists = await Promise.all(GOOGLE_DRIVE_FOLDER_IDS.map((id) => listDriveFolder(id, 50)));
+  const allRootFolders = [];
+  const seenNames = new Set();
+  for (const list of rootLists) {
+    for (const item of list) {
+      if (item.mimeType === 'application/vnd.google-apps.folder') {
+        const norm = item.name.toLowerCase().trim();
+        if (!seenNames.has(norm)) {
+          seenNames.add(norm);
+          allRootFolders.push(item);
+        }
+      }
+    }
+  }
+
+  // Skor folder kategori berdasarkan kemiripan token query
+  const scoredFolders = allRootFolders
+    .map((f) => {
+      const nameL = f.name.toLowerCase();
+      let score = 0;
+      for (const t of tokens) {
+        if (nameL.includes(t)) score += 3;
+      }
+      if (/sorot|flood|cob/i.test(query) && /flood/i.test(nameL)) score += 5;
+      if (/panel|inbow|outbow/i.test(query) && /panel/i.test(nameL)) score += 5;
+      if (/strip|selang/i.test(query) && /strip/i.test(nameL)) score += 5;
+      if (/highbay|gudang/i.test(query) && /highbay/i.test(nameL)) score += 5;
+      if (/solar|pju|jalan/i.test(query) && /solar/i.test(nameL)) score += 5;
+      if (/bohlam|bulb/i.test(query) && /bulb/i.test(nameL)) score += 5;
+      if (/track/i.test(query) && /track/i.test(nameL)) score += 5;
+      if (/ceiling|plafon/i.test(query) && /ceiling/i.test(nameL)) score += 5;
+      if (/trafo|driver|power supply/i.test(query) && /power supply/i.test(nameL)) score += 5;
+      return { folder: f, score };
+    })
+    .filter((x) => x.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 3);
+
+  const matchedFiles = [];
+  for (const { folder } of scoredFolders) {
+    const children = await listDriveFolder(folder.id, 60);
+    const subFolders = [];
+    for (const c of children) {
+      if (c.mimeType === 'application/vnd.google-apps.folder') {
+        subFolders.push(c);
+      } else {
+        matchedFiles.push({ ...c, path: folder.name });
+      }
+    }
+    // Telusuri hingga 3 subfolder yang paling relevan (misal: 6. FLOOD LIGHT / 400W)
+    const rankedSubs = subFolders
+      .map((sf) => {
+        const n = sf.name.toLowerCase();
+        const s = tokens.reduce((acc, t) => acc + (n.includes(t) ? 2 : 0), 0);
+        return { sf, s };
+      })
+      .sort((a, b) => b.s - a.s)
+      .slice(0, 3);
+
+    for (const { sf } of rankedSubs) {
+      const subFiles = await listDriveFolder(sf.id, 40);
+      for (const f of subFiles) {
+        if (f.mimeType !== 'application/vnd.google-apps.folder') {
+          matchedFiles.push({ ...f, path: `${folder.name} / ${sf.name}` });
+        }
+      }
+    }
+  }
+
+  // Ranking file berdasarkan kecocokan token (watt, SKU, tipe)
+  const rankedFiles = matchedFiles
+    .map((f) => {
+      const text = `${f.path} ${f.name}`.toLowerCase();
+      let score = 0;
+      for (const t of tokens) {
+        if (text.includes(t)) score += 2;
+      }
+      if (/^image\//i.test(f.mimeType || '')) score += 1;
+      return { f, score };
+    })
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit)
+    .map(({ f }) => ({
+      name: f.name,
+      path: f.path,
+      mimeType: f.mimeType,
+      viewUrl: `https://drive.google.com/file/d/${f.id}/view`,
+      directUrl: `https://drive.google.com/uc?export=view&id=${f.id}`,
+    }));
+
+  return {
+    folders: allRootFolders.map((f) => ({
+      name: f.name,
+      url: `https://drive.google.com/drive/folders/${f.id}`,
+    })),
+    files: rankedFiles,
+  };
+}
+
+async function getSupabaseAssetDocs() {
+  return (await supabaseFetch('/rest/v1/documents?content=ilike.*CATEGORY:%20ASSET*&select=id,content,metadata&limit=5')) || [];
+}
+
+let cachedStorageFiles = { ts: 0, bucket: 'Katalog', items: [] };
+async function listSupabaseStorageFiles(bucket = process.env.SUPABASE_PRODUCT_IMAGE_BUCKET || 'Katalog') {
+  if (!SUPABASE_URL || !SUPABASE_KEY) return [];
+  if (cachedStorageFiles.bucket === bucket && Date.now() - cachedStorageFiles.ts < 60000) {
+    return cachedStorageFiles.items;
+  }
+  try {
+    const res = await fetch(`${SUPABASE_URL}/storage/v1/object/list/${encodeURIComponent(bucket)}`, {
+      method: 'POST',
+      headers: {
+        apikey: SUPABASE_KEY,
+        Authorization: `Bearer ${SUPABASE_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ prefix: '', limit: 100 }),
+    });
+    if (!res.ok) return [];
+    const data = await res.json();
+    const items = (Array.isArray(data) ? data : [])
+      .filter((f) => f?.name && !f.name.startsWith('.'))
+      .map((f) => ({
+        name: f.name,
+        mimetype: f.metadata?.mimetype || '',
+        url: `${SUPABASE_URL}/storage/v1/object/public/${encodeURIComponent(bucket)}/${encodeURIComponent(f.name)}`,
+      }));
+    cachedStorageFiles = { ts: Date.now(), bucket, items };
+    return items;
+  } catch (err) {
+    console.error('[supabase storage list error]', err.message);
+    return [];
+  }
+}
+
+async function buildSeanKnowledgeContext(userMessage = '', agentId = '') {
   const contextParts = [];
   const msgLower = (userMessage || '').toLowerCase();
 
-  const isAskingPriceOrCatalog = /harga|katalog|spek|spesifikasi|pricelist|panel|downlight|strip|t8|t5|bulb|bohlam|ufo|flood|sorot|street|solar|pju|dust|trafo|driver|inbow|outbow/i.test(msgLower);
+  const isAskingPriceOrCatalog = /harga|katalog|spek|spesifikasi|pricelist|panel|downlight|strip|t8|t5|bulb|bohlam|ufo|flood|sorot|street|solar|pju|dust|trafo|driver|inbow|outbow|cob|watt|lumen|ip65|sku|produk|lampu/i.test(msgLower);
   const isAskingStock = /stok|stock|ready|gudang|sisa|unit|pcs|tersedia/i.test(msgLower);
   const isAskingLeads = /prospek|lead|leads|calon pelanggan|kontak|pabrik|follow up|toko/i.test(msgLower);
+  const isVisualAgent = ['victor', 'gavin', 'patrick', 'charles', 'shenny', 'agnes'].includes(agentId);
+  const isAskingAssets = isVisualAgent || /foto|gambar|asset|aset|video|footage|drive|visual|desain|poster|katalog|pdf/i.test(msgLower);
 
   if (isAskingPriceOrCatalog || (!isAskingStock && !isAskingLeads)) {
     const docs = await searchSupabaseCatalog(userMessage, 3);
@@ -272,6 +447,31 @@ async function buildSeanKnowledgeContext(userMessage = '') {
     if (stocks.length > 0) {
       const stockSnippets = stocks.map(s => `- SKU ${s.sku}: ${s.product_name} | Stok Gudang: ${s.stock_gudang} ${s.unit || 'PCS'} | Warna: ${s.color_temp || '-'} | Watt: ${s.watt || '-'}`).join('\n');
       contextParts.push(`[DATA RESMI SUPABASE - STOK GUDANG REAL-TIME]\n${stockSnippets}`);
+    }
+  }
+
+  if (isAskingAssets) {
+    const [assetDocs, storageFiles, driveAssets] = await Promise.all([
+      getSupabaseAssetDocs(),
+      listSupabaseStorageFiles(),
+      searchGoogleDriveAssets(userMessage, 12),
+    ]);
+    if (driveAssets.files.length > 0) {
+      const driveLines = driveAssets.files
+        .map((f) => `- [${f.path}] ${f.name} | Lihat: ${f.viewUrl} | Direct Image: ${f.directUrl}`)
+        .join('\n');
+      contextParts.push(`[DATA RESMI GOOGLE DRIVE - FOTO & ASET PRODUK NAVIGATE YANG COCOK]\nGunakan file resmi di bawah ini (berikan link Lihat / Direct Image ke Bos Ridho saat diminta foto produk):\n${driveLines}`);
+    } else if (driveAssets.folders.length > 0) {
+      const folderLines = driveAssets.folders.slice(0, 20).map((f) => `- ${f.name}: ${f.url}`).join('\n');
+      contextParts.push(`[DATA RESMI GOOGLE DRIVE - DAFTAR FOLDER KATEGORI PRODUK NAVIGATE]\n${folderLines}`);
+    }
+    if (assetDocs.length > 0) {
+      const assetSnippets = assetDocs.map((d) => d.content.slice(0, 1200)).join('\n\n');
+      contextParts.push(`[DATA RESMI SUPABASE - REPOSITORI FOTO & ASET PRODUK]\n${assetSnippets}`);
+    }
+    if (storageFiles.length > 0) {
+      const fileLines = storageFiles.map((f) => `- ${f.name} (${f.mimetype || 'file'}): ${f.url}`).join('\n');
+      contextParts.push(`[DATA RESMI SUPABASE STORAGE (BUCKET KATALOG) - FILE & FOTO PUBLIK]\n${fileLines}`);
     }
   }
 
@@ -293,8 +493,8 @@ async function generateAgentReply(agent, messagesOrText, customSystemPrompt = nu
     ? messagesOrText
     : (messagesOrText[messagesOrText.length - 1]?.content || '');
 
-  if (agent.id === 'sean' && !customSystemPrompt) {
-    const knowledge = await buildSeanKnowledgeContext(lastText);
+  if (!customSystemPrompt) {
+    const knowledge = await buildSeanKnowledgeContext(lastText, agent.id);
     if (knowledge) systemPrompt += '\n\n' + knowledge;
   }
   const model = agent.leader ? MODEL_LEADER : MODEL_TEAM;
@@ -829,11 +1029,9 @@ app.post('/api/chat', requireAccess, rateLimit, dailyCap, async (req, res) => {
 
   try {
     let sysPrompt = buildSystemPrompt(agent);
-    if (agent.id === 'sean') {
-      const lastUser = messages[messages.length - 1]?.content || '';
-      const knowledge = await buildSeanKnowledgeContext(lastUser);
-      if (knowledge) sysPrompt += '\n\n' + knowledge;
-    }
+    const lastUser = messages[messages.length - 1]?.content || '';
+    const knowledge = await buildSeanKnowledgeContext(lastUser, agent.id);
+    if (knowledge) sysPrompt += '\n\n' + knowledge;
 
     let fullText = '';
 
