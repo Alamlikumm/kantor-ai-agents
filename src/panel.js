@@ -226,11 +226,11 @@ export function createPanel({ onSelect, onClose, onStatus, onNeedCode, isDemo })
       card.className = 'agnes-review-card';
       const isApproved = post.status === 'APPROVED';
 
-      let rawVideoUrl = post.post_url || `/videos/post-${post.id}.mp4`;
-      if (rawVideoUrl.includes('mixkit.co')) {
-        rawVideoUrl = `/videos/post-${post.id}.mp4`;
-      }
-      const videoSrc = rawVideoUrl + (rawVideoUrl.includes('?') ? '' : '?t=' + (post.updated_at ? new Date(post.updated_at).getTime() : post.id));
+      let rawVideoUrl = (post.post_url && !post.post_url.includes('mixkit.co')) ? post.post_url : '';
+      const hasVideo = Boolean(rawVideoUrl);
+      const videoSrc = hasVideo
+        ? rawVideoUrl + (rawVideoUrl.includes('?') ? '' : '?t=' + (post.updated_at ? new Date(post.updated_at).getTime() : post.id))
+        : '';
 
       card.innerHTML = `
         <div class="agnes-card-head">
@@ -247,44 +247,27 @@ export function createPanel({ onSelect, onClose, onStatus, onNeedCode, isDemo })
           </div>
         </div>
 
-        <div style="margin:10px 0;border-radius:12px;overflow:hidden;background:#000;border:1px solid var(--line);position:relative;">
-          <video id="review-video-player" controls playsinline preload="auto" style="width:100%;max-height:240px;display:block;object-fit:cover;" src="${videoSrc}"></video>
+        <div id="review-video-box" style="margin:10px 0;border-radius:12px;overflow:hidden;background:#000;border:1px solid var(--line);position:relative;${hasVideo ? '' : 'display:none;'}">
+          <video id="review-video-player" controls playsinline preload="auto" style="width:100%;max-height:240px;display:block;object-fit:cover;" ${hasVideo ? `src="${videoSrc}"` : ''}></video>
           <div id="video-error-placeholder" style="display:none;position:absolute;inset:0;background:rgba(15,23,42,0.95);flex-direction:column;align-items:center;justify-content:center;padding:16px;text-align:center;color:#fff;">
             <span style="font-size:26px;margin-bottom:6px;">🎬</span>
-            <strong style="font-size:12px;color:#facc15;margin-bottom:4px;">Video Belum Siap / URL Tidak Dapat Diputar</strong>
-            <p style="font-size:11px;color:#cbd5e1;margin:0 0 10px 0;">Jalankan workflow AI Video di n8n untuk memasang video baru, atau render draft cadangan di bawah.</p>
+            <strong style="font-size:12px;color:#facc15;margin-bottom:4px;">Video Tidak Dapat Diputar</strong>
+            <p style="font-size:11px;color:#cbd5e1;margin:0;">Silakan unggah ulang file MP4 di bawah.</p>
           </div>
         </div>
 
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:-6px;margin-bottom:8px;">
-          <span style="font-size:11px;color:#16a34a;font-weight:600;">🎬 Video Siap Diputar (Hasil AI n8n)</span>
-          <a href="${rawVideoUrl}" target="_blank" style="font-size:11px;color:#0284c7;text-decoration:none;font-weight:600;">
+        <div id="review-video-meta" style="display:${hasVideo ? 'flex' : 'none'};justify-content:space-between;align-items:center;margin-top:-6px;margin-bottom:8px;">
+          <span style="font-size:11px;color:#16a34a;font-weight:600;">🎬 Video Siap Diputar</span>
+          <a id="review-video-link" href="${rawVideoUrl || '#'}" target="_blank" style="font-size:11px;color:#0284c7;text-decoration:none;font-weight:600;">
             🔗 Buka Video di Tab Baru (MP4)
           </a>
         </div>
 
-        <!-- Pratinjau Suara Voiceover Ardi -->
-        <div style="background:#f0f9ff;border:1px solid #bae6fd;padding:6px 10px;border-radius:8px;margin-bottom:8px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:2px;">
-            <span style="font-size:11px;font-weight:700;color:#0369a1;">🎧 Suara Voiceover Ardi (Neural):</span>
-            <a href="/api/ugc/download-audio" download="suara-navigate-400w.mp3" style="font-size:10px;color:#0284c7;text-decoration:none;font-weight:600;">📥 Unduh MP3</a>
-          </div>
-          <audio controls src="/api/ugc/download-audio?stream=1" style="width:100%;height:28px;outline:none;"></audio>
-        </div>
-
         <!-- Unggah Video Hasil AI Pembuat Konten (alur utama) -->
         <div style="margin-bottom:10px;padding:10px;background:#eff6ff;border:1.5px dashed #60a5fa;border-radius:10px;">
-          <div style="font-size:11.5px;font-weight:700;color:#1e40af;margin-bottom:6px;">📤 Punya video dari AI pembuat konten? Unggah MP4 di sini untuk di-review, lalu APPROVE agar n8n otomatis posting.</div>
+          <div style="font-size:11.5px;font-weight:700;color:#1e40af;margin-bottom:6px;">📤 Unggah MP4 hasil AI video (misal Google Flow) di sini, lalu klik APPROVE &amp; PUBLISH agar n8n otomatis posting ke Facebook &amp; Instagram.</div>
           <button type="button" id="btn-upload-main" style="width:100%;padding:9px 12px;background:#2563eb;color:#fff;border:none;border-radius:8px;font-weight:700;font-size:12px;cursor:pointer;">📤 Unggah Video MP4</button>
-        </div>
-
-        <!-- Opsi Render Tambahan -->
-        <div style="margin-bottom:10px;">
-          <button type="button" id="btn-render-video" style="width:100%;padding:9px 12px;background:#475569;color:#fff;border:none;border-radius:8px;font-weight:700;font-size:11.5px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;box-shadow:0 2px 4px rgba(71,85,105,0.2);">
-            ⚡ Render Draft Cepat (FFmpeg Backup Lokal)
-          </button>
-          <div style="font-size:10.5px;color:#64748b;margin-top:4px;text-align:center;">💡 Video gerak AI utama diproduksi via workflow n8n (Kling AI / Runway)</div>
-          <div id="render-video-msg" style="display:none;font-size:11px;color:#0369a1;background:#f0f9ff;border:1px solid #bae6fd;padding:6px 10px;border-radius:6px;margin-top:6px;text-align:center;line-height:1.4;"></div>
+          <input type="file" id="input-upload-ugc" accept="video/mp4" style="display:none;" />
         </div>
 
         <div style="font-size:12px;color:#334155;background:#f8fafc;padding:10px;border-radius:10px;margin-bottom:8px;border:1px solid var(--line);line-height:1.4;">
@@ -360,68 +343,24 @@ export function createPanel({ onSelect, onClose, onStatus, onNeedCode, isDemo })
 
             <div style="border-top:1px dashed #cbd5e1;padding-top:8px;margin-top:6px;display:flex;align-items:center;justify-content:space-between;">
               <span style="font-size:11px;color:#334155;">Punya video hasil Hedra?</span>
-              <label style="padding:5px 10px;background:#0f172a;color:#fff;border-radius:6px;font-size:11px;cursor:pointer;font-weight:600;">
+              <button type="button" onclick="this.closest('.agnes-review-card')?.querySelector('#input-upload-ugc')?.click()" style="padding:5px 10px;background:#0f172a;color:#fff;border:none;border-radius:6px;font-size:11px;cursor:pointer;font-weight:600;">
                 📤 Pasang Video ke Sini
-                <input type="file" id="input-upload-ugc" accept="video/mp4" style="display:none;" />
-              </label>
+              </button>
             </div>
           </div>
         </details>
       `;
 
       const videoPlayer = card.querySelector('#review-video-player');
+      const videoBox = card.querySelector('#review-video-box');
+      const videoMeta = card.querySelector('#review-video-meta');
+      const videoLink = card.querySelector('#review-video-link');
       const videoErrorPlaceholder = card.querySelector('#video-error-placeholder');
       if (videoPlayer && videoErrorPlaceholder) {
         videoPlayer.addEventListener('error', () => {
-          videoErrorPlaceholder.style.display = 'flex';
+          if (videoPlayer.getAttribute('src')) videoErrorPlaceholder.style.display = 'flex';
         });
       }
-
-      card.querySelector('#btn-render-video')?.addEventListener('click', async () => {
-        const btn = card.querySelector('#btn-render-video');
-        const msg = card.querySelector('#render-video-msg');
-        btn.disabled = true;
-        btn.style.opacity = '0.7';
-        btn.innerHTML = '⏳ Victor sedang merender video Multi-Scene... (~5-10 detik)';
-        if (msg) {
-          msg.style.display = 'block';
-          msg.innerText = 'Menggabungkan 5 Scene Naskah + Foto Produk + Suara Ardi Neural...';
-        }
-
-        try {
-          const res = await fetch('/api/pipeline/render-video', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'x-access-code': getCode() },
-            body: JSON.stringify({ postId: post.id, duration: 25 }),
-          });
-          const data = await res.json();
-          if (data.success && data.videoUrl) {
-            btn.disabled = false;
-            btn.style.opacity = '1';
-            btn.style.background = '#16a34a';
-            btn.innerHTML = '✅ Video Berhasil Dibuat! (Klik untuk Render Ulang)';
-            if (msg) msg.innerText = `Selesai dalam ${(data.elapsedMs / 1000).toFixed(1)} detik! Video siap diputar di atas.`;
-            if (videoPlayer) {
-              if (videoErrorPlaceholder) videoErrorPlaceholder.style.display = 'none';
-              videoPlayer.src = data.videoUrl + '?t=' + Date.now();
-              videoPlayer.load();
-              videoPlayer.play().catch(() => { });
-            }
-          } else {
-            btn.disabled = false;
-            btn.style.opacity = '1';
-            btn.style.background = '#dc2626';
-            btn.innerHTML = '❌ Gagal Render. Coba Lagi';
-            if (msg) msg.innerText = data.error || 'Terjadi kesalahan saat merender.';
-          }
-        } catch (err) {
-          btn.disabled = false;
-          btn.style.opacity = '1';
-          btn.style.background = '#dc2626';
-          btn.innerHTML = '❌ Gagal Render. Coba Lagi';
-          if (msg) msg.innerText = err.message;
-        }
-      });
 
       card.querySelector('#input-upload-ugc')?.addEventListener('change', async (e) => {
         const file = e.target.files?.[0];
@@ -436,12 +375,16 @@ export function createPanel({ onSelect, onClose, onStatus, onNeedCode, isDemo })
             });
             const data = await res.json();
             if (data.success && data.videoUrl) {
-              const videoPlayer = card.querySelector('#review-video-player');
+              if (videoBox) videoBox.style.display = 'block';
+              if (videoMeta) videoMeta.style.display = 'flex';
+              if (videoLink) videoLink.href = data.videoUrl;
+              if (videoErrorPlaceholder) videoErrorPlaceholder.style.display = 'none';
               if (videoPlayer) {
                 videoPlayer.src = data.videoUrl + '?t=' + Date.now();
+                videoPlayer.load();
                 videoPlayer.play().catch(() => { });
               }
-              alert('✅ Video AI UGC berhasil dipasang ke Meja Agnes!');
+              alert('✅ Video MP4 berhasil dipasang ke Meja Agnes!');
             }
           } catch (err) {
             alert('Gagal mengunggah video: ' + err.message);

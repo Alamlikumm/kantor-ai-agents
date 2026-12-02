@@ -629,58 +629,28 @@ Langsung berikan hasil kerjamu tanpa basa-basi pembuka yang bertele-tele.`;
     broadcastEvent('agent_task_done', taskRecord);
     console.log(`[inter-agent-task] Tugas ${toAgent.name} selesai dieksekusi.`);
 
-    // 5. Jika tugas diselesaikan oleh Victor (Video Creator), otomatis render video otentik dari naskah chat dan serahkan ke Meja Agnes
+    // 5. Jika tugas diselesaikan oleh Victor (Video Creator), buat antrean konten di Meja Agnes (menunggu upload MP4 manual dari Bos Ridho)
     if (toAgent.id === 'victor' && result) {
-      (async () => {
-        try {
-          console.log(`[inter-agent-task] Victor selesai menyusun naskah di chat. Merender video otomatis untuk Meja Agnes...`);
-          const victorData = findVictorScriptInTasks();
-          const autoPostId = Date.now();
-          const autoTopic = taskDesc.match(/Navigate[^\n,.]+/i)?.[0] || 'Navigate LED Flood Light 400W IP65';
-
-          let productImg = null;
-          try {
-            const gImg = await generateProductImage({ postId: autoPostId, topic: autoTopic, specs: victorData?.specs });
-            if (gImg?.success) productImg = gImg.imagePath;
-          } catch {}
-
-          const renderRes = await renderAutomatedVideo({
-            postId: autoPostId,
-            topic: autoTopic,
-            hook: victorData?.hook || 'GELAP GULITA JADI SIANG BENDERANG!',
-            narration: victorData?.voiceover || result.slice(0, 250),
-            specs: victorData?.specs || ['400W 8 Modul COB', 'IP65 Waterproof', 'Garansi Resmi 2 Tahun'],
-            cta: 'Hubungi WhatsApp Tim Sales Sean Sekarang',
-            duration: 12,
-            productImagePath: productImg,
-          });
-
-          if (renderRes.success && renderRes.videoUrl) {
-            const newPost = {
-              id: autoPostId,
-              topic: autoTopic,
-              platform: 'Facebook Video Ads & Reels (Navigate Proyek)',
-              draft_nadia: result,
-              review_dewi: `Rekomendasi Victor & Gavin: Naskah dan storyboard otentik dari chat siap tayang di Facebook.`,
-              final_content: result,
-              post_url: renderRes.videoUrl,
-              status: 'PENDING_APPROVAL',
-              created_at: new Date().toISOString(),
-            };
-            localPosts.unshift(newPost);
-            persistLocalPosts();
-            broadcastEvent('video_rendered', {
-              postId: autoPostId,
-              videoUrl: renderRes.videoUrl,
-              engine: renderRes.engine,
-              productImageUrl: renderRes.productImageUrl,
-            });
-            console.log(`[auto-victor-video] Video naskah chat Victor berhasil terbit ke Meja Agnes: #${autoPostId}`);
-          }
-        } catch (vErr) {
-          console.error('[auto-victor-video error]', vErr.message);
-        }
-      })();
+      try {
+        const autoPostId = Date.now();
+        const autoTopic = taskDesc.match(/Navigate[^\n,.]+/i)?.[0] || 'Navigate LED Flood Light 400W IP65';
+        const newPost = {
+          id: autoPostId,
+          topic: autoTopic,
+          platform: 'Facebook Video Ads & Reels (Navigate Proyek)',
+          draft_nadia: result,
+          review_dewi: `Naskah & storyboard dari Victor siap. Unggah MP4 hasil AI video di Meja Agnes lalu APPROVE & PUBLISH.`,
+          final_content: result,
+          post_url: '',
+          status: 'PENDING_APPROVAL',
+          created_at: new Date().toISOString(),
+        };
+        localPosts.unshift(newPost);
+        persistLocalPosts();
+        console.log(`[victor-post] Draft naskah Victor siap di Meja Agnes (menunggu upload MP4): #${autoPostId}`);
+      } catch (vErr) {
+        console.error('[victor-post error]', vErr.message);
+      }
     }
 
     // 6. Deteksi chaining delegasi lanjutan jika ada
@@ -1121,45 +1091,9 @@ Tugasmu sebagai Planner:
           specsList = ['Garansi Resmi PT Feihong', 'Kualitas Industri Standar Proyek', 'Efisiensi Daya Tinggi', 'Ready Stock Gudang'];
         }
 
-        // Gavin menghasilkan foto/visual produk Navigate
-        let productImgPath = null;
-        try {
-          const gavinResult = await generateProductImage({ postId, topic, specs: specsList });
-          if (gavinResult && gavinResult.success && gavinResult.imagePath) {
-            productImgPath = gavinResult.imagePath;
-          }
-        } catch (imgErr) {
-          console.warn('[pipeline] Gavin image gen error:', imgErr.message);
-        }
-
-        const renderRes = await renderAutomatedVideo({
-          postId,
-          topic,
-          hook: hookText,
-          narration: narrationText,
-          script: draft,
-          specs: specsList,
-          cta: 'Hubungi WhatsApp Tim Sales Sean Sekarang',
-          duration: victorData ? 25 : 12,
-          productImagePath: productImgPath,
-        });
-
-        if (renderRes.success && renderRes.videoUrl) {
-          try {
-            await pgPool.query('UPDATE social_posts SET post_url = $1 WHERE id = $2', [renderRes.videoUrl, postId]);
-          } catch {}
-          postRecord.post_url = renderRes.videoUrl;
-          persistLocalPosts();
-          broadcastEvent('video_rendered', {
-            postId,
-            videoUrl: renderRes.videoUrl,
-            engine: renderRes.engine,
-            productImageUrl: renderRes.productImageUrl,
-          });
-          console.log(`[video-rendered] Video (${renderRes.engine || 'render'}) selesai & ditautkan ke Post #${postId}: ${renderRes.videoUrl}`);
-        }
+        // Auto-render lokal dinonaktifkan: video MP4 diunggah manual di Meja Agnes lalu dipublish via n8n
       } catch (vErr) {
-        console.error('[auto-render-error]', vErr.message);
+        console.error('[pipeline-post-init error]', vErr.message);
       }
     })();
 
