@@ -1412,22 +1412,59 @@ async function triggerN8nPublish(req, post) {
   }
 }
 
+// 4a. Endpoint Generate Caption Final Siap Posting (oleh Charles Copywriter)
+app.post('/api/pipeline/generate-caption', requireAccess, async (req, res) => {
+  try {
+    const { postId, topic = '', instruction = '' } = req.body || {};
+    const post = postId ? await findPost(postId) : null;
+    const targetTopic = String(topic || post?.topic || 'Navigate LED Flood Light COB 400W').trim();
+    const charles = agentById('charles') || agentById('agnes');
+    const prompt = `Buatkan 1 caption final siap posting untuk video Reels Facebook & Instagram produk "${targetTopic}".
+${instruction ? `Instruksi tambahan Bos Ridho: ${instruction}\n` : ''}
+ATURAN KETAT:
+- Tulis HANYA teks caption final siap posting (tanpa salam pembuka, tanpa catatan editing, tanpa breakdown scene/timecode, tanpa penjelasan di akhir).
+- Sertakan hook singkat, poin spesifikasi resmi dari data Supabase (jika ada), CTA B2B cek stok/harga/MOQ/garansi via WhatsApp 628111886827 (https://wa.me/628111886827), dan 5-7 hashtag relevan.
+- Jangan mengarang klaim teknis yang tidak ada di data resmi.`;
+
+    const caption = (await generateAgentReply(charles, prompt)).trim();
+
+    if (postId && caption) {
+      try {
+        await pgPool.query('UPDATE social_posts SET final_content = $1 WHERE id = $2', [caption, Number(postId)]);
+      } catch {}
+      const local = localPosts.find((p) => Number(p.id) === Number(postId));
+      if (local) {
+        local.final_content = caption;
+        persistLocalPosts();
+      }
+    }
+
+    res.json({ success: true, caption });
+  } catch (err) {
+    console.error('[generate-caption error]', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 // 4. Endpoint Approval (Dipanggil n8n saat Bos Ridho balas 'APPROVE' via WhatsApp)
 app.post('/api/pipeline/approve', requireAccess, async (req, res) => {
   try {
-    const { postId } = req.body;
+    const { postId, caption } = req.body;
     if (!postId) {
       return res.status(400).json({ success: false, error: 'postId wajib diisi.' });
     }
+    const cleanCaption = typeof caption === 'string' && caption.trim() ? caption.trim() : null;
 
     let updatedPost = null;
     try {
       const updateRes = await pgPool.query(
         `UPDATE social_posts 
-         SET status = 'APPROVED', approved_at = NOW() 
+         SET status = 'APPROVED',
+             approved_at = NOW(),
+             final_content = COALESCE($2, final_content)
          WHERE id = $1 AND status = 'PENDING_APPROVAL' 
          RETURNING id, topic, platform, post_url, final_content, status`,
-        [Number(postId)]
+        [Number(postId), cleanCaption]
       );
       if (updateRes.rows.length) updatedPost = updateRes.rows[0];
     } catch {}
@@ -1436,8 +1473,13 @@ app.post('/api/pipeline/approve', requireAccess, async (req, res) => {
     if (local) {
       local.status = 'APPROVED';
       local.approved_at = new Date().toISOString();
+      if (cleanCaption) local.final_content = cleanCaption;
       persistLocalPosts();
       if (!updatedPost) updatedPost = local;
+    }
+
+    if (updatedPost && cleanCaption) {
+      updatedPost.final_content = cleanCaption;
     }
 
     if (!updatedPost) {

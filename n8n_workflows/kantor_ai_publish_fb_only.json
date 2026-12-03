@@ -1,0 +1,116 @@
+{
+  "name": "Kantor AI - Publish Facebook Only",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## 📣 POSTING OTOMATIS FACEBOOK PAGE (ONLY)\n\nDipanggil website saat Bos Ridho / Agnes klik **APPROVE & PUBLISH**.\n\n**Setup sekali:**\n1. Isi `fb_page_id` di node **⚙️ Konfigurasi Facebook**.\n2. Buat/pilih credential *Query Auth* bernama **Meta Page Access Token** → Name: `access_token`, Value: Page Access Token (permission: `pages_manage_posts`, `pages_read_engagement`) di node **Facebook - Posting Video ke Page**.\n3. Pastikan Production URL webhook ini sama dengan `N8N_PUBLISH_WEBHOOK_URL` di `.env` VPS (`.../webhook/kantor-ai-publish`) dan aktifkan toggle **Active** (nonaktifkan workflow FB+IG lama agar path webhook tidak bentrok).",
+        "height": 280,
+        "width": 700
+      },
+      "id": "fb-only-0001",
+      "name": "📋 PANDUAN PUBLISH FB",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [-60, 40]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "kantor-ai-publish",
+        "options": {}
+      },
+      "id": "fb-only-0002",
+      "name": "Webhook Approve Website",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 380],
+      "webhookId": "kantor-ai-publish-fb-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ⚙️ Facebook Page ID: Navigate Lighting Indonesia\nconst fb_page_id = '1506428759214987';\nconst graph = 'https://graph.facebook.com/v21.0';\n\nconst raw = $input.first().json;\nconst d = (raw.body && typeof raw.body === 'object') ? raw.body : raw;\nif (!d.postId || !d.video_url) throw new Error('Payload website wajib berisi postId dan video_url.');\nif (!/^https:\\/\\//.test(d.video_url)) throw new Error('video_url harus https publik agar bisa diambil Meta: ' + d.video_url);\nif (fb_page_id.startsWith('ISI_')) throw new Error('Isi fb_page_id di node Konfigurasi Facebook dulu.');\n\nreturn [{ json: {\n  fb_page_id,\n  graph,\n  postId: d.postId,\n  video_url: d.video_url,\n  caption: String(d.caption || '').slice(0, 2200),\n  callback_url: d.callback_url,\n  access_code: d.access_code || ''\n} }];"
+      },
+      "id": "fb-only-0003",
+      "name": "⚙️ Konfigurasi Facebook",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [240, 380]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.graph }}/{{ $json.fb_page_id }}/videos",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "sendBody": true,
+        "contentType": "form-urlencoded",
+        "bodyParameters": {
+          "parameters": [
+            { "name": "file_url", "value": "={{ $json.video_url }}" },
+            { "name": "description", "value": "={{ $json.caption }}" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "fb-only-0004",
+      "name": "Facebook - Posting Video ke Page",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [500, 380],
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "httpQueryAuth": { "id": "meta-page-token", "name": "Meta Page Access Token" }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const cfg = $('⚙️ Konfigurasi Facebook').first().json;\nconst fb = $input.first().json;\nconst facebook_post_id = fb.id || null;\nconst facebook_error = fb.error ? (fb.error.message || JSON.stringify(fb.error)) : (facebook_post_id ? null : 'Posting Facebook gagal');\nreturn [{ json: {\n  callback_url: cfg.callback_url,\n  access_code: cfg.access_code,\n  body: {\n    postId: cfg.postId,\n    status: facebook_post_id ? 'PUBLISHED' : 'FAILED',\n    facebook_post_id,\n    instagram_media_id: null,\n    error: facebook_error ? `FB: ${facebook_error}` : null\n  }\n} }];"
+      },
+      "id": "fb-only-0005",
+      "name": "Ringkas Hasil Posting",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [760, 380]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.callback_url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [{ "name": "x-access-code", "value": "={{ $json.access_code }}" }]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {}
+      },
+      "id": "fb-only-0006",
+      "name": "Lapor Status ke Website",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1020, 380]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook Approve Website": {
+      "main": [[{ "node": "⚙️ Konfigurasi Facebook", "type": "main", "index": 0 }]]
+    },
+    "⚙️ Konfigurasi Facebook": {
+      "main": [[{ "node": "Facebook - Posting Video ke Page", "type": "main", "index": 0 }]]
+    },
+    "Facebook - Posting Video ke Page": {
+      "main": [[{ "node": "Ringkas Hasil Posting", "type": "main", "index": 0 }]]
+    },
+    "Ringkas Hasil Posting": {
+      "main": [[{ "node": "Lapor Status ke Website", "type": "main", "index": 0 }]]
+    }
+  },
+  "active": false,
+  "settings": { "executionOrder": "v1" },
+  "versionId": "kantor-ai-publish-fb-only-v1",
+  "meta": { "templateCredsSetupCompleted": false },
+  "id": "kantor-ai-publish-fb-only",
+  "tags": [{ "name": "Kantor AI Video", "id": "kantor-ai-video-tag" }]
+}

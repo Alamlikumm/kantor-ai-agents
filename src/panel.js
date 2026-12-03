@@ -271,13 +271,18 @@ export function createPanel({ onSelect, onClose, onStatus, onNeedCode, isDemo })
         </div>
 
         <div style="font-size:12px;color:#334155;background:#f8fafc;padding:10px;border-radius:10px;margin-bottom:8px;border:1px solid var(--line);line-height:1.4;">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
-            <strong style="color:#0f172a;font-size:11.5px;">📢 Naskah Iklan Facebook (Ad Copy):</strong>
-            <button type="button" id="btn-copy-adcopy" style="padding:3px 6px;font-size:10.5px;background:#e2e8f0;border:none;border-radius:5px;cursor:pointer;font-weight:600;">
-              📋 Salin Naskah
-            </button>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px;flex-wrap:wrap;">
+            <strong style="color:#0f172a;font-size:11.5px;">📢 Caption Facebook / IG (Bisa Diedit Langsung):</strong>
+            <div style="display:flex;gap:4px;">
+              <button type="button" id="btn-gen-caption" style="padding:3px 7px;font-size:10.5px;background:#7c3aed;color:#fff;border:none;border-radius:5px;cursor:pointer;font-weight:600;">
+                ✨ Buat Caption AI
+              </button>
+              <button type="button" id="btn-copy-adcopy" style="padding:3px 6px;font-size:10.5px;background:#e2e8f0;border:none;border-radius:5px;cursor:pointer;font-weight:600;">
+                📋 Salin
+              </button>
+            </div>
           </div>
-          <div style="max-height:80px;overflow-y:auto;white-space:pre-wrap;font-size:11px;color:#475569;background:#ffffff;padding:6px 8px;border-radius:6px;border:1px solid #e2e8f0;">${(post.draft_nadia || post.final_content || '').trim()}</div>
+          <textarea id="agnes-caption-input" rows="5" style="width:100%;box-sizing:border-box;font-size:11.5px;color:#1e293b;background:#ffffff;padding:8px;border-radius:6px;border:1px solid #cbd5e1;font-family:inherit;line-height:1.45;resize:vertical;"></textarea>
         </div>
 
         <div style="font-size:11px;color:#475569;background:#f0fdf4;padding:6px 10px;border-radius:8px;margin-bottom:8px;border:1px solid #bbf7d0;">
@@ -401,9 +406,42 @@ export function createPanel({ onSelect, onClose, onStatus, onNeedCode, isDemo })
         card.remove();
       });
 
+      const captionInput = card.querySelector('#agnes-caption-input');
+      if (captionInput) {
+        captionInput.value = (post.final_content || post.draft_nadia || '').trim();
+      }
+
+      card.querySelector('#btn-gen-caption')?.addEventListener('click', async (e) => {
+        const btn = e.currentTarget;
+        const old = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = '⏳ Menulis...';
+        try {
+          const r = await fetch('/api/pipeline/generate-caption', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-access-code': getCode() },
+            body: JSON.stringify({ postId: post.id, topic: post.topic }),
+          });
+          const data = await r.json();
+          if (data.success && data.caption && captionInput) {
+            captionInput.value = data.caption;
+            btn.textContent = '✅ Siap!';
+          } else {
+            alert(data.error || 'Gagal membuat caption.');
+            btn.textContent = old;
+          }
+        } catch (err) {
+          alert('Gagal membuat caption: ' + err.message);
+          btn.textContent = old;
+        } finally {
+          btn.disabled = false;
+          setTimeout(() => { btn.textContent = old; }, 2000);
+        }
+      });
+
       card.querySelector('#btn-copy-adcopy')?.addEventListener('click', (e) => {
         const btn = e.currentTarget;
-        const textToCopy = post.draft_nadia || post.final_content || '';
+        const textToCopy = captionInput?.value || post.final_content || post.draft_nadia || '';
         if (navigator.clipboard) {
           navigator.clipboard.writeText(textToCopy).then(() => {
             btn.textContent = '✅ Tersalin!';
@@ -420,7 +458,10 @@ export function createPanel({ onSelect, onClose, onStatus, onNeedCode, isDemo })
           const r = await fetch('/api/pipeline/approve', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'x-access-code': getCode() },
-            body: JSON.stringify({ postId: post.id }),
+            body: JSON.stringify({
+              postId: post.id,
+              caption: captionInput?.value?.trim() || '',
+            }),
           });
           const res = await r.json();
           if (res.success) {
