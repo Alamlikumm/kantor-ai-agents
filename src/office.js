@@ -91,7 +91,7 @@ function addSeat(inner, chars, agent, x, z, opts) {
   return { ch, deskGroup };
 }
 
-// Rute koordinat dari meja kerja ke Pantry melalui koridor
+// Rute koordinat dari meja kerja ke Pantry (di world x = 12.5, z = 0) melalui koridor
 function makePantryRoute(cx, cz, deskX, deskZ, spotIndex) {
   const pts = [];
 
@@ -107,27 +107,36 @@ function makePantryRoute(cx, cz, deskX, deskZ, spotIndex) {
   // 2. Keluar melewati pintu depan ruangan (local z = 4.3)
   pts.push([0, 4.3]);
 
-  // 3. Masuk ke koridor antarbangunan (local z = 5.25)
+  // 3. Masuk ke koridor depan ruangan (local z = 5.25)
   pts.push([0, 5.25]);
 
-  // 4. Belok ke koridor timur menuju arah Pantry (world x = 6.25 atau x = 12.5)
-  if (cx < 12.5) {
-    pts.push([6.25 - cx, 5.25]);
-    pts.push([6.25 - cx, 15.0 - cz]);
-    pts.push([12.5 - cx, 15.0 - cz]);
+  // 4. Jalan di koridor menuju depan pintu Pantry (world x = 12.5, z = 5.25)
+  if (cz < 0) {
+    // Baris belakang (Direksi / Manager / Social): turun lewat koridor tengah-kanan lalu ke depan Pantry
+    if (cx < 12.5) {
+      pts.push([6.25 - cx, 5.25]);
+      pts.push([6.25 - cx, 5.25 - cz]);
+      pts.push([12.5 - cx, 5.25 - cz]);
+    } else {
+      // Social Media (cx = 12.5, cz = -10.5): lewat koridor samping kanan (x = 6.25) supaya tidak menabrak tembok belakang Pantry
+      pts.push([6.25 - cx, 5.25]);
+      pts.push([6.25 - cx, 5.25 - cz]);
+      pts.push([12.5 - cx, 5.25 - cz]);
+    }
   } else {
-    pts.push([0, 15.0 - cz]);
+    // Baris tengah (Content / Sales, cz = 0): langsung geser ke timur di koridor depan (world z = 5.25)
+    pts.push([12.5 - cx, 5.25 - cz]);
   }
 
-  // 5. Masuk ke pintu depan Pantry (world x = 12.5, z = 14.2)
-  pts.push([12.5 - cx, 14.2 - cz]);
+  // 5. Masuk ke pintu depan Pantry (world x = 12.5, z = 4.2)
+  pts.push([12.5 - cx, 4.2 - cz]);
 
-  // 6. Spot santai di dalam Pantry
+  // 6. Spot santai di dalam Pantry (world center x = 12.5, z = 0)
   // Spot 0: Mesin Kopi, Spot 1: Sofa Santai, Spot 2: Dispenser Air
   const spots = [
-    [15.5 - cx, 7.8 - cz],
-    [12.5 - cx, 9.2 - cz],
-    [16.2 - cx, 8.5 - cz],
+    [15.5 - cx, -2.7 - cz],
+    [12.5 - cx, -1.3 - cz],
+    [16.2 - cx, -2.0 - cz],
   ];
   pts.push(spots[spotIndex % spots.length]);
 
@@ -224,7 +233,7 @@ function buildDivisionRoom(div, scene, chars) {
 
 function buildLounge(scene) {
   const room = new THREE.Group();
-  room.position.set(PITCH_X, 0, PITCH_Z);
+  room.position.set(PITCH_X, 0, 0);
   const inner = new THREE.Group();
   inner.position.y = FLOOR_TOP;
   room.add(inner);
@@ -247,20 +256,21 @@ export function buildOffice(scene) {
   const chars = [];
   const rooms = new Map();
 
-  // lantai koridor / dasar
+  // lantai koridor / dasar (pas untuk grid 3x2: row 0 di z=-10.5 dan row 1 di z=0)
   const baseW = PITCH_X * 2 + ROOM_W + 5;
-  const baseD = PITCH_Z * 2 + ROOM_D + 5;
-  const base = box(baseW, 0.4, baseD, '#d3dbe6', 0, -0.3, 0);
+  const baseD = PITCH_Z + ROOM_D + 6;
+  const baseCenterZ = -PITCH_Z / 2 + 0.5;
+  const base = box(baseW, 0.4, baseD, '#d3dbe6', 0, -0.3, baseCenterZ);
   base.castShadow = false;
   scene.add(base);
-  const edge = box(baseW + 1.2, 0.3, baseD + 1.2, '#aeb9c9', 0, -0.55, 0);
+  const edge = box(baseW + 1.2, 0.3, baseD + 1.2, '#aeb9c9', 0, -0.55, baseCenterZ);
   edge.castShadow = false;
   scene.add(edge);
 
   // jalur koridor (garis halus)
   for (let c = 0; c < 2; c += 1) {
     const x = (c - 0.5) * PITCH_X;
-    const lane = box(0.12, 0.02, baseD - 2, '#c2ccda', x, -0.09, 0);
+    const lane = box(0.12, 0.02, baseD - 2, '#c2ccda', x, -0.09, baseCenterZ);
     lane.castShadow = false;
     scene.add(lane);
   }
@@ -272,7 +282,7 @@ export function buildOffice(scene) {
     minX: -(PITCH_X + ROOM_W / 2),
     maxX: PITCH_X + ROOM_W / 2,
     minZ: -(PITCH_Z + ROOM_D / 2),
-    maxZ: PITCH_Z + ROOM_D / 2,
+    maxZ: ROOM_D / 2 + 2.5,
   };
 
   const byId = new Map(chars.map((c) => [c.agent.id, c]));

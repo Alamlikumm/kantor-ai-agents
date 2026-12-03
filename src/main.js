@@ -52,7 +52,7 @@ function goTo(id) {
     stage.focus('overview');
     view = { kind: 'overview', id: null };
   } else if (id === 'pantry') {
-    stage.focus('room', PITCH_X, PITCH_Z);
+    stage.focus('room', PITCH_X, 0);
     view = { kind: 'pantry', id };
   } else {
     const r = rooms.get(id);
