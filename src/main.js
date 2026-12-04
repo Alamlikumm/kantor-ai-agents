@@ -40,6 +40,38 @@ for (const c of chipDefs) {
   chipsEl.appendChild(b);
 }
 
+// Scroll horizontal di bar divisi pakai mouse wheel maupun klik-tahan-geser (drag)
+chipsEl.addEventListener('wheel', (e) => {
+  if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+    e.preventDefault();
+    chipsEl.scrollLeft += e.deltaY;
+  }
+}, { passive: false });
+
+let chipDrag = null;
+chipsEl.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0) return;
+  chipDrag = { x: e.clientX, left: chipsEl.scrollLeft, moved: false };
+});
+addEventListener('pointermove', (e) => {
+  if (!chipDrag) return;
+  const dx = e.clientX - chipDrag.x;
+  if (Math.abs(dx) > 5) {
+    chipDrag.moved = true;
+    chipsEl.classList.add('dragging');
+  }
+  if (chipDrag.moved) chipsEl.scrollLeft = chipDrag.left - dx;
+});
+addEventListener('pointerup', () => {
+  if (!chipDrag) return;
+  const wasMoved = chipDrag.moved;
+  chipDrag = null;
+  chipsEl.classList.remove('dragging');
+  if (wasMoved) {
+    chipsEl.addEventListener('click', (ev) => ev.stopPropagation(), { capture: true, once: true });
+  }
+});
+
 function markChip(id) {
   for (const b of chipsEl.children) b.setAttribute('aria-pressed', String(b.dataset.id === id));
   const active = chipsEl.querySelector(`[aria-pressed="true"]`);

@@ -77,7 +77,9 @@ button, input, textarea { font: inherit; color: inherit; }
 #chips {
   display: flex; gap: 6px; overflow-x: auto; padding: 4px 2px 8px; margin: -4px 0 -8px;
   scrollbar-width: none; flex: 1; min-width: 0;
+  user-select: none; -webkit-user-select: none; cursor: grab;
 }
+#chips.dragging { cursor: grabbing; }
 #chips::-webkit-scrollbar { display: none; }
 .chip {
   flex: none; display: inline-flex; align-items: center; gap: 7px;
