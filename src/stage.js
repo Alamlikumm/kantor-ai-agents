@@ -21,7 +21,8 @@ export function createStage(canvas) {
   const camera = new THREE.OrthographicCamera(-10, 10, 10, -10, -50, 400);
 
   // ---------- cahaya ----------
-  scene.add(new THREE.HemisphereLight('#ffffff', '#b8c4d8', 1.55));
+  const hemi = new THREE.HemisphereLight('#ffffff', '#b8c4d8', 1.55);
+  scene.add(hemi);
   const sun = new THREE.DirectionalLight('#fff6e8', 2.1);
   sun.position.set(14, 46, 30);
   sun.castShadow = true;
@@ -216,10 +217,22 @@ export function createStage(canvas) {
   const frameHooks = [];
   let elapsed = 0;
   let frames = 0;
+  let isNight = false;
+  let nightMix = 0;
+  const daySunColor = new THREE.Color('#fff6e8');
+  const nightSunColor = new THREE.Color('#8fb2ff');
 
   function frame() {
     const dt = Math.min(clock.getDelta(), 0.05);
     elapsed += dt;
+
+    const targetNight = isNight ? 1 : 0;
+    if (Math.abs(targetNight - nightMix) > 0.005) {
+      nightMix = damp(nightMix, targetNight, 4, dt);
+      hemi.intensity = 1.55 - nightMix * 1.18;
+      sun.intensity = 2.1 - nightMix * 1.65;
+      sun.color.copy(daySunColor).lerp(nightSunColor, nightMix);
+    }
 
     cam.target.x = damp(cam.target.x, cam.goal.x, 5.5, dt);
     cam.target.z = damp(cam.target.z, cam.goal.z, 5.5, dt);
@@ -258,6 +271,11 @@ export function createStage(canvas) {
     focus,
     setInset,
     pick,
+    setNight(on) {
+      isNight = Boolean(on);
+      office.setNight?.(isNight);
+    },
+    get night() { return isNight; },
     setRing(char, color) {
       ringTarget = char;
       if (char) ring.material.color.set(color);

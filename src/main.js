@@ -134,8 +134,80 @@ function closeChat(refocus) {
 
 // ---------- input scene ----------
 stage.onClick((id) => {
+  if (id === 'cat_lumen') {
+    stage.office.cat?.hop();
+    tags.triggerCatBubble?.();
+    return;
+  }
   if (id) selectAgent(id);
   else if (selectedId && mobile.matches) closeChat(true);
+});
+
+// ---------- Sapa Tim, Mode Malam, & Selebrasi Konfeti ----------
+const GREET_LINES = {
+  herfina: '👋 Aman Bos!',
+  agnes: '👋 Siap Bos!',
+  patrick: '👋 Ide konten aman Bos!',
+  charles: '👋 Copy siap gass Bos!',
+  shenny: '👋 Jadwal aman Bos!',
+  steve: '👋 Insight aman Bos!',
+  victor: '👋 Video siap Bos!',
+  gavin: '👋 Desain aman Bos!',
+  sean: '👋 Stok aman Bos!',
+};
+
+function spawnConfetti(count = 45) {
+  const colors = ['#facc15', '#4f7cff', '#10b981', '#ff5fa2', '#f97316', '#38bdf8'];
+  for (let i = 0; i < count; i += 1) {
+    const el = document.createElement('div');
+    el.className = 'confetti-piece';
+    el.style.left = `${Math.random() * 100}vw`;
+    el.style.background = colors[i % colors.length];
+    el.style.animationDelay = `${(Math.random() * 0.6).toFixed(2)}s`;
+    el.style.animationDuration = `${(1.9 + Math.random() * 1.1).toFixed(2)}s`;
+    document.body.appendChild(el);
+    setTimeout(() => el.remove(), 3400);
+  }
+}
+
+function celebratePublish() {
+  spawnConfetti(55);
+  const partyIds = ['agnes', 'patrick', 'charles', 'shenny', 'victor'];
+  partyIds.forEach((id, idx) => {
+    const c = byId.get(id);
+    if (!c) return;
+    setTimeout(() => {
+      c.wave();
+      c.shoutTag = '🎉 Konten tayang di FB!';
+      setTimeout(() => {
+        if (c.shoutTag === '🎉 Konten tayang di FB!') c.shoutTag = '';
+      }, 6000);
+    }, idx * 140);
+  });
+}
+
+$('btn-greet')?.addEventListener('click', () => {
+  let delay = 0;
+  for (const [id, c] of byId) {
+    const line = GREET_LINES[id] || '👋 Siap Bos!';
+    setTimeout(() => {
+      c.wave();
+      c.shoutTag = line;
+      setTimeout(() => {
+        if (c.shoutTag === line) c.shoutTag = '';
+      }, 4500);
+    }, delay);
+    delay += 90;
+  }
+  stage.office.cat?.hop();
+  tags.triggerCatBubble?.();
+});
+
+$('btn-night')?.addEventListener('click', (e) => {
+  const next = !stage.night;
+  stage.setNight(next);
+  document.body.classList.toggle('night', next);
+  e.currentTarget.textContent = next ? '☀️ Siang' : '🌙 Malam';
 });
 let lastHoveredId = null;
 stage.onHover((id) => {
@@ -502,6 +574,9 @@ $('gate-form').addEventListener('submit', async (e) => {
               <button id="btn-close-banner-pipeline" type="button" style="background:transparent;color:#94a3b8;border:none;font-size:18px;cursor:pointer;padding:4px 8px;">✕</button>
             </div>`;
           $('btn-close-banner-pipeline')?.addEventListener('click', () => { banner.hidden = true; });
+          if (data.type === 'post_published' && data.status === 'PUBLISHED') {
+            celebratePublish();
+          }
         }
 
         if (data.type === 'sales_inquiry') {

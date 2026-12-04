@@ -21,6 +21,30 @@ body {
   background: radial-gradient(1200px 800px at 30% 20%, #f3f7fc 0%, var(--bg) 60%, #cdd8e8 100%);
   overflow: hidden;
   -webkit-font-smoothing: antialiased;
+  transition: background 0.5s ease;
+}
+body.night {
+  background: radial-gradient(1200px 800px at 30% 20%, #1e293b 0%, #0f172a 60%, #020617 100%);
+}
+.topbar-actions {
+  display: flex; align-items: center; gap: 8px; flex: none;
+}
+.btn-fun {
+  white-space: nowrap;
+}
+.confetti-piece {
+  position: fixed;
+  top: -12px;
+  width: 9px;
+  height: 14px;
+  border-radius: 2px;
+  pointer-events: none;
+  z-index: 9999;
+  animation: confettiFall 2.4s cubic-bezier(0.2, 0.7, 0.3, 1) forwards;
+}
+@keyframes confettiFall {
+  0% { transform: translateY(0) rotate(0deg); opacity: 1; }
+  100% { transform: translateY(105vh) rotate(680deg); opacity: 0; }
 }
 button, input, textarea { font: inherit; color: inherit; }
 [hidden] { display: none !important; }

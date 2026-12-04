@@ -252,9 +252,140 @@ function buildLounge(scene) {
   return room;
 }
 
+function createOfficeCat() {
+  const root = new THREE.Group();
+  const body = new THREE.Group();
+  root.add(body);
+
+  // Kucing oren low-poly ("Lumen")
+  const orange = '#f59e0b';
+  const darkOrange = '#d97706';
+  const cream = '#fef3c7';
+
+  // Badan & perut
+  body.add(box(0.36, 0.24, 0.56, orange, 0, 0.24, 0));
+  body.add(box(0.26, 0.14, 0.44, cream, 0, 0.17, 0.02));
+  // Kepala
+  body.add(box(0.30, 0.26, 0.28, orange, 0, 0.40, 0.30));
+  body.add(box(0.20, 0.10, 0.06, cream, 0, 0.34, 0.44));
+  // Telinga
+  body.add(box(0.08, 0.11, 0.06, darkOrange, -0.09, 0.56, 0.28));
+  body.add(box(0.08, 0.11, 0.06, darkOrange, 0.09, 0.56, 0.28));
+  // Mata
+  body.add(box(0.04, 0.05, 0.03, '#111827', -0.07, 0.43, 0.44));
+  body.add(box(0.04, 0.05, 0.03, '#111827', 0.07, 0.43, 0.44));
+  // 4 kaki
+  const legs = [
+    box(0.08, 0.16, 0.08, cream, -0.11, 0.08, 0.18),
+    box(0.08, 0.16, 0.08, cream, 0.11, 0.08, 0.18),
+    box(0.08, 0.16, 0.08, cream, -0.11, 0.08, -0.18),
+    box(0.08, 0.16, 0.08, cream, 0.11, 0.08, -0.18),
+  ];
+  legs.forEach((l) => body.add(l));
+  // Ekor
+  const tail = new THREE.Group();
+  tail.position.set(0, 0.32, -0.26);
+  tail.add(box(0.07, 0.28, 0.07, darkOrange, 0, 0.14, -0.06));
+  body.add(tail);
+
+  // Hitbox untuk klik kucing
+  const hit = new THREE.Mesh(
+    new THREE.BoxGeometry(0.75, 0.85, 0.9),
+    new THREE.MeshBasicMaterial({ visible: false }),
+  );
+  hit.position.set(0, 0.4, 0.05);
+  hit.userData.agentId = 'cat_lumen';
+  root.add(hit);
+
+  const waypoints = [
+    [6.25, 5.25],
+    [12.5, 5.25],
+    [12.5, 1.5],
+    [14.2, -0.8],
+    [12.5, 5.25],
+    [0, 5.25],
+    [-6.25, 5.25],
+    [-6.25, -5.25],
+    [6.25, -5.25],
+  ];
+  let wpIdx = 0;
+  let pauseT = 0;
+  let hopT = 0;
+  root.position.set(waypoints[0][0], 0.02, waypoints[0][1]);
+
+  return {
+    root,
+    hit,
+    hop() { hopT = 0.45; },
+    headAnchor(out) {
+      root.getWorldPosition(out);
+      out.y += 0.9;
+      return out;
+    },
+    update(dt, t) {
+      tail.rotation.z = Math.sin(t * 5.2) * 0.35;
+      tail.rotation.x = -0.35 + Math.cos(t * 3.1) * 0.12;
+      if (hopT > 0) {
+        hopT = Math.max(0, hopT - dt);
+        body.position.y = Math.sin((hopT / 0.45) * Math.PI) * 0.45;
+      } else {
+        body.position.y = 0;
+      }
+      if (pauseT > 0) {
+        pauseT -= dt;
+        legs.forEach((l) => { l.rotation.x = 0; });
+        return;
+      }
+      const [tx, tz] = waypoints[wpIdx];
+      const dx = tx - root.position.x;
+      const dz = tz - root.position.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist < 0.18) {
+        wpIdx = (wpIdx + 1) % waypoints.length;
+        if (Math.random() < 0.45) pauseT = 2.5 + Math.random() * 3.5;
+        return;
+      }
+      const speed = 2.1;
+      const step = Math.min(dist, speed * dt);
+      root.position.x += (dx / dist) * step;
+      root.position.z += (dz / dist) * step;
+      const targetAngle = Math.atan2(dx, dz);
+      let diff = targetAngle - root.rotation.y;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      root.rotation.y += diff * Math.min(1, dt * 8);
+      const sw = Math.sin(t * 11) * 0.35;
+      legs[0].rotation.x = sw;
+      legs[3].rotation.x = sw;
+      legs[1].rotation.x = -sw;
+      legs[2].rotation.x = -sw;
+    },
+  };
+}
+
+function addRoomNightLight(inner, nightLights) {
+  // Lampu LED Navigate di dinding belakang ruangan (menyala saat Mode Malam)
+  const fixtureMat = new THREE.MeshStandardMaterial({
+    color: '#e2e8f0',
+    emissive: '#fef08a',
+    emissiveIntensity: 0,
+    roughness: 0.4,
+  });
+  const bar = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.14, 0.22), fixtureMat);
+  bar.position.set(0, WALL_H - 0.12, -ROOM_D / 2 + 0.24);
+  inner.add(bar);
+
+  const pt = new THREE.PointLight('#fff4d2', 0, 14, 1.5);
+  pt.position.set(0, WALL_H - 0.5, 0);
+  inner.add(pt);
+
+  nightLights.push({ pt, fixtureMat });
+}
+
 export function buildOffice(scene) {
   const chars = [];
   const rooms = new Map();
+  const nightLights = [];
 
   // lantai koridor / dasar (pas untuk grid 3x2: row 0 di z=-10.5 dan row 1 di z=0)
   const baseW = PITCH_X * 2 + ROOM_W + 5;
@@ -275,8 +406,16 @@ export function buildOffice(scene) {
     scene.add(lane);
   }
 
-  DIVISIONS.forEach((d) => rooms.set(d.id, buildDivisionRoom(d, scene, chars)));
-  buildLounge(scene);
+  DIVISIONS.forEach((d) => {
+    const r = buildDivisionRoom(d, scene, chars);
+    addRoomNightLight(r.group.children[0], nightLights);
+    rooms.set(d.id, r);
+  });
+  const lounge = buildLounge(scene);
+  addRoomNightLight(lounge.children[0], nightLights);
+
+  const cat = createOfficeCat();
+  scene.add(cat.root);
 
   const bounds = {
     minX: -(PITCH_X + ROOM_W / 2),
@@ -286,16 +425,31 @@ export function buildOffice(scene) {
   };
 
   const byId = new Map(chars.map((c) => [c.agent.id, c]));
-  const pickables = chars.map((c) => c.hit);
+  const pickables = [...chars.map((c) => c.hit), cat.hit];
+
+  let nightTarget = 0;
+  let nightVal = 0;
 
   return {
     chars,
+    cat,
     byId,
     rooms,
     pickables,
     bounds,
+    setNight(on) {
+      nightTarget = on ? 1 : 0;
+    },
     update(dt, t) {
       for (const c of chars) c.update(dt, t);
+      cat.update(dt, t);
+      if (Math.abs(nightTarget - nightVal) > 0.005) {
+        nightVal += (nightTarget - nightVal) * Math.min(1, dt * 4);
+        for (const l of nightLights) {
+          l.pt.intensity = nightVal * 16;
+          l.fixtureMat.emissiveIntensity = nightVal * 2.4;
+        }
+      }
     },
   };
 }
