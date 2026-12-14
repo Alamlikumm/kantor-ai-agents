@@ -540,6 +540,19 @@ export function createPanel({ onSelect, onClose, onStatus, onNeedCode, isDemo })
         const victorHistory = getHistory('victor') || [];
         return [...victorHistory].reverse().find((m) => m.role === 'assistant')?.content?.trim() || '';
       };
+      const getLatestUserPrompt = () => {
+        const victorHistory = getHistory('victor') || [];
+        return [...victorHistory].reverse().find((m) => m.role === 'user')?.content?.trim() || '';
+      };
+
+      let videoCfg = null;
+      try {
+        const q = encodeURIComponent(getLatestUserPrompt().slice(0, 80));
+        const cfgRes = await fetch(`/api/pipeline/video-config${q ? `?q=${q}` : ''}`);
+        if (cfgRes.ok) videoCfg = await cfgRes.json();
+      } catch { }
+
+      const escHtml = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
       const extractPromptBlocks = (md) => {
         const blocks = [];
@@ -558,46 +571,109 @@ export function createPanel({ onSelect, onClose, onStatus, onNeedCode, isDemo })
       const promptButtonsHtml = promptBlocks.length
         ? `<div id="victor-scene-buttons" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
             ${promptBlocks.map((b, i) => `
-              <button type="button" class="btn-victor-scene-prompt" data-idx="${i}" style="flex:1;min-width:130px;padding:8px 10px;background:#0f766e;color:#fff;border:none;border-radius:8px;font-weight:700;font-size:11.5px;cursor:pointer;">
-                📋 ${b.title.replace(/^Prompt\s*(Google\s*Flow\s*[-–—]?\s*)?/i, 'Prompt ')}
+              <button type="button" class="btn-victor-scene-prompt" data-idx="${i}" style="flex:1;min-width:130px;padding:7px 10px;background:#0f766e;color:#fff;border:none;border-radius:6px;font-weight:600;font-size:11px;cursor:pointer;">
+                Salin ${escHtml(b.title.replace(/^Prompt\s*(Google\s*Flow\s*[-–—]?\s*)?/i, 'Prompt '))}
               </button>
             `).join('')}
           </div>`
         : '';
 
+      const falReady = Boolean(videoCfg?.fal?.configured);
+      const elReady = Boolean(videoCfg?.elevenLabs?.configured);
+      const metaReady = Boolean(videoCfg?.metaPublish?.configured);
+      const driveImages = Array.isArray(videoCfg?.driveImages) ? videoCfg.driveImages : [];
+      const defaultSceneCount = videoCfg?.fal?.defaultScenes || 3;
+      const costPer5s = videoCfg?.fal?.costPer5sUsd || 0.21;
+
+      const driveOptionsHtml = driveImages.map((img) =>
+        `<option value="${escHtml(img.url)}">${escHtml(img.name)} (${escHtml(img.path || 'Drive')})</option>`
+      ).join('');
+      const supaOptionHtml = videoCfg?.supabaseDefaultImage
+        ? `<option value="${escHtml(videoCfg.supabaseDefaultImage)}">Foto Produk Default (Supabase)</option>`
+        : '';
+
       const card = document.createElement('div');
       card.className = 'victor-video-card';
-      card.style.cssText = 'margin:14px 0 10px 0;padding:14px;background:#f0fdf4;border:1.5px solid #22c55e;border-radius:12px;box-shadow:0 4px 12px rgba(34,197,94,0.12);';
+      card.style.cssText = 'margin:14px 0 10px 0;padding:14px;background:#f8fafc;border:1.5px solid #0284c7;border-radius:12px;box-shadow:0 4px 12px rgba(2,132,199,0.1);';
 
       card.innerHTML = `
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">
-          <div style="font-weight:700;color:#15803d;font-size:13px;display:flex;align-items:center;gap:6px;">
-            <span style="font-size:18px;">🎬</span> Studio Produksi Video Victor
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+          <div style="font-weight:700;color:#0f172a;font-size:13px;">
+            Studio Produksi Video AI — Victor
           </div>
-          <span style="font-size:10.5px;background:#dcfce7;color:#166534;padding:3px 8px;border-radius:99px;font-weight:700;">Sesuai Chat Terbaru</span>
+          <div style="display:flex;gap:4px;flex-wrap:wrap;font-size:10px;font-weight:700;">
+            <span style="padding:2px 7px;border-radius:4px;background:${falReady ? '#dcfce7' : '#fee2e2'};color:${falReady ? '#166534' : '#991b1b'};">
+              Fal.ai: ${falReady ? 'Aktif' : 'Belum di-.env'}
+            </span>
+            <span style="padding:2px 7px;border-radius:4px;background:${elReady ? '#dbeafe' : '#f1f5f9'};color:${elReady ? '#1e40af' : '#475569'};">
+              Suara: ${elReady ? 'ElevenLabs' : 'Edge-TTS'}
+            </span>
+            <span style="padding:2px 7px;border-radius:4px;background:${metaReady ? '#dcfce7' : '#f1f5f9'};color:${metaReady ? '#166534' : '#475569'};">
+              Publish: ${metaReady ? 'Meta API' : 'Manual/n8n'}
+            </span>
+          </div>
         </div>
+
         <p style="font-size:11.5px;color:#334155;margin:0 0 10px 0;line-height:1.45;">
-          <b>Alur:</b> (1) Salin prompt/naskah terbaru Victor di bawah ➔ (2) tempel ke Google Flow / AI pembuat video ➔ (3) unggah MP4 hasilnya di <b>Meja Agnes</b> ➔ (4) klik <b>APPROVE &amp; PUBLISH</b>, n8n yang otomatis posting ke Facebook/Instagram.
+          Generate video Reels 9:16 langsung di website (Fal.ai Kling I2V + ${elReady ? 'ElevenLabs' : 'Edge-TTS'} + FFmpeg). Hasil otomatis masuk ke <b>Meja Agnes</b> untuk di-approve &amp; publish.
         </p>
 
-        ${promptButtonsHtml}
-
-        <div style="display:flex;gap:8px;margin-bottom:8px;flex-wrap:wrap;">
-          <button type="button" id="btn-victor-copy-pack" style="flex:1;min-width:180px;padding:10px 14px;background:#2563eb;color:#fff;border:none;border-radius:8px;font-weight:700;font-size:12px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;box-shadow:0 2px 6px rgba(37,99,235,0.3);">
-            📋 Salin Paket Konten Lengkap (Sesuai Chat Victor)
-          </button>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
+          <div>
+            <label style="display:block;font-size:10.5px;font-weight:700;color:#475569;margin-bottom:3px;">Durasi &amp; Jumlah Scene</label>
+            <select id="victor-scene-count" style="width:100%;padding:7px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:11.5px;background:#fff;color:#0f172a;">
+              <option value="3" ${defaultSceneCount === 3 ? 'selected' : ''}>15 detik (3 Scene • ~$${(3 * costPer5s).toFixed(2)})</option>
+              <option value="5" ${defaultSceneCount === 5 ? 'selected' : ''}>25 detik (5 Scene • ~$${(5 * costPer5s).toFixed(2)})</option>
+            </select>
+          </div>
+          <div>
+            <label style="display:block;font-size:10.5px;font-weight:700;color:#475569;margin-bottom:3px;">Foto Produk Asli (Image-to-Video)</label>
+            <select id="victor-product-photo" style="width:100%;padding:7px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:11.5px;background:#fff;color:#0f172a;">
+              ${supaOptionHtml}
+              ${driveOptionsHtml}
+              <option value="" ${!supaOptionHtml && !driveOptionsHtml ? 'selected' : ''}>Tanpa Foto (Text-to-Video)</option>
+            </select>
+          </div>
         </div>
 
-        <div id="victor-n8n-status" style="display:none;font-size:11.5px;padding:8px 10px;border-radius:6px;margin-top:8px;line-height:1.45;"></div>
+        <div style="display:flex;gap:6px;margin-bottom:10px;">
+          <input id="victor-custom-photo-url" type="url" placeholder="Opsional: tempel URL foto produk (Supabase / Drive)..." style="flex:1;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:11px;background:#fff;color:#0f172a;" />
+          <button type="button" id="btn-victor-search-drive" style="padding:6px 10px;background:#e2e8f0;color:#0f172a;border:none;border-radius:6px;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap;">Cari Foto Drive</button>
+        </div>
+
+        <button type="button" id="btn-victor-generate-ai" style="width:100%;padding:10px 14px;background:${falReady ? '#0284c7' : '#64748b'};color:#fff;border:none;border-radius:8px;font-weight:700;font-size:12.5px;cursor:pointer;box-shadow:0 2px 6px rgba(2,132,199,0.28);">
+          ${falReady ? 'Buat Video AI Langsung di Website (Fal.ai Kling)' : 'Isi FAL_KEY di .env untuk Aktifkan Render Video AI'}
+        </button>
+
+        <div id="victor-ai-progress-wrap" style="display:none;margin-top:10px;padding:10px;background:#fff;border:1px solid #cbd5e1;border-radius:8px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;font-weight:700;color:#0f172a;margin-bottom:6px;">
+            <span id="victor-ai-status-text">Memulai produksi video AI...</span>
+            <span id="victor-ai-percent">5%</span>
+          </div>
+          <div style="height:6px;background:#e2e8f0;border-radius:99px;overflow:hidden;">
+            <div id="victor-ai-progress-bar" style="height:100%;width:5%;background:#0284c7;transition:width 0.3s ease;"></div>
+          </div>
+        </div>
+
+        <div id="victor-ai-result-wrap" style="display:none;margin-top:10px;background:#0f172a;border-radius:10px;overflow:hidden;padding:8px;">
+          <video id="victor-ai-video-player" controls playsinline style="width:100%;max-height:280px;display:block;border-radius:6px;background:#000;"></video>
+          <div style="display:flex;gap:8px;margin-top:8px;">
+            <a id="victor-ai-download-link" href="#" download style="flex:1;text-align:center;padding:7px 10px;background:#1e293b;color:#f8fafc;text-decoration:none;border-radius:6px;font-size:11.5px;font-weight:600;">Download MP4</a>
+            <span style="flex:1;text-align:center;padding:7px 10px;background:#166534;color:#fff;border-radius:6px;font-size:11.5px;font-weight:600;">Tersimpan di Meja Agnes</span>
+          </div>
+        </div>
 
         <details style="margin-top:10px;background:#fff;border:1px solid #e2e8f0;border-radius:8px;padding:8px;">
           <summary style="font-size:11px;font-weight:700;color:#64748b;cursor:pointer;">
-            🛠️ Opsi Alternatif: Render Preview Lokal (FFmpeg Draft)
+            Opsi Manual &amp; Draft Cepat Lokal (Salin Prompt / FFmpeg Draft)
           </summary>
           <div style="margin-top:8px;">
-            <p style="font-size:11px;color:#64748b;margin:0 0 8px 0;">Hanya untuk draf kasar di browser lokal tanpa video gerak AI.</p>
+            ${promptButtonsHtml}
+            <button type="button" id="btn-victor-copy-pack" style="width:100%;padding:8px 12px;margin-bottom:8px;background:#2563eb;color:#fff;border:none;border-radius:6px;font-weight:600;font-size:11px;cursor:pointer;">
+              Salin Paket Konten Lengkap (Chat Victor)
+            </button>
             <button type="button" id="btn-victor-render-direct" style="width:100%;padding:8px 12px;background:#64748b;color:#fff;border:none;border-radius:6px;font-weight:600;font-size:11px;cursor:pointer;">
-              Render Draft Cepat (FFmpeg)
+              Render Draft Cepat Lokal (FFmpeg Slideshow)
             </button>
             <div id="victor-render-status" style="display:none;font-size:11px;color:#15803d;background:#dcfce7;border:1px solid #86efac;padding:8px 10px;border-radius:6px;margin-top:8px;text-align:center;line-height:1.4;"></div>
             <div id="victor-video-preview-wrap" style="display:none;margin-top:10px;border-radius:10px;overflow:hidden;background:#000;">
@@ -606,6 +682,85 @@ export function createPanel({ onSelect, onClose, onStatus, onNeedCode, isDemo })
           </div>
         </details>
       `;
+
+      // Cari foto produk lain di Google Drive
+      const btnSearchDrive = card.querySelector('#btn-victor-search-drive');
+      const photoSelect = card.querySelector('#victor-product-photo');
+      btnSearchDrive?.addEventListener('click', async () => {
+        const kw = window.prompt('Masukkan nama produk Navigate untuk dicari di Google Drive (mis. flood light 400w, highbay, panel):', getLatestUserPrompt().slice(0, 40) || 'flood light');
+        if (!kw) return;
+        btnSearchDrive.disabled = true;
+        btnSearchDrive.textContent = 'Mencari...';
+        try {
+          const r = await fetch(`/api/pipeline/video-config?q=${encodeURIComponent(kw)}`);
+          const d = await r.json();
+          const imgs = d.driveImages || [];
+          if (imgs.length && photoSelect) {
+            photoSelect.innerHTML = imgs.map((img) =>
+              `<option value="${escHtml(img.url)}">${escHtml(img.name)} (${escHtml(img.path || 'Drive')})</option>`
+            ).join('') + '<option value="">Tanpa Foto (Text-to-Video)</option>';
+          } else {
+            alert('Foto produk tidak ditemukan di Google Drive untuk kata kunci tersebut.');
+          }
+        } catch (e) {
+          alert('Gagal mencari foto Google Drive: ' + e.message);
+        } finally {
+          btnSearchDrive.disabled = false;
+          btnSearchDrive.textContent = 'Cari Foto Drive';
+        }
+      });
+
+      // Tombol utama: Buat Video AI Langsung di Website
+      const btnGenAi = card.querySelector('#btn-victor-generate-ai');
+      const progWrap = card.querySelector('#victor-ai-progress-wrap');
+      const progText = card.querySelector('#victor-ai-status-text');
+      const progPct = card.querySelector('#victor-ai-percent');
+      const progBar = card.querySelector('#victor-ai-progress-bar');
+
+      btnGenAi?.addEventListener('click', async () => {
+        const sceneCount = Number(card.querySelector('#victor-scene-count')?.value || 3);
+        const customUrl = (card.querySelector('#victor-custom-photo-url')?.value || '').trim();
+        const selectedPhoto = customUrl || (card.querySelector('#victor-product-photo')?.value || '').trim();
+        const scriptText = getLatestVictorText();
+        const userPrompt = getLatestUserPrompt();
+
+        btnGenAi.disabled = true;
+        btnGenAi.style.opacity = '0.7';
+        btnGenAi.textContent = 'Mengirim ke Fal.ai Kling...';
+        if (progWrap) progWrap.style.display = 'block';
+        if (progText) progText.textContent = 'Menyiapkan naskah & prompt video...';
+        if (progPct) progPct.textContent = '5%';
+        if (progBar) { progBar.style.width = '5%'; progBar.style.background = '#0284c7'; }
+
+        try {
+          const res = await fetch('/api/pipeline/generate-ai-video', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-access-code': getCode() },
+            body: JSON.stringify({
+              postId,
+              scriptText,
+              userPrompt,
+              sceneCount,
+              productImageUrl: selectedPhoto,
+            }),
+          });
+          const d = await res.json();
+          if (!res.ok || !d.success) {
+            throw new Error(d.error || `HTTP ${res.status}`);
+          }
+          if (progText) {
+            progText.textContent = `Render ${d.sceneCount} scene (${d.mode}, ~$${d.estimatedCostUsd}) sedang berjalan (±2–4 menit)...`;
+          }
+          if (progPct) progPct.textContent = '12%';
+          if (progBar) progBar.style.width = '12%';
+        } catch (err) {
+          btnGenAi.disabled = false;
+          btnGenAi.style.opacity = '1';
+          btnGenAi.textContent = 'Buat Video AI Langsung di Website (Fal.ai Kling)';
+          if (progText) progText.textContent = 'Gagal: ' + err.message;
+          if (progBar) { progBar.style.width = '100%'; progBar.style.background = '#dc2626'; }
+        }
+      });
 
       card.querySelectorAll('.btn-victor-scene-prompt').forEach((sceneBtn) => {
         sceneBtn.addEventListener('click', async () => {
@@ -830,6 +985,50 @@ export function createPanel({ onSelect, onClose, onStatus, onNeedCode, isDemo })
     },
     get current() {
       return currentId;
+    },
+    // Dipanggil oleh main.js saat event SSE video_progress masuk
+    updateVictorVideoProgress(data) {
+      if (currentId !== 'victor') return;
+      const progWrap = document.querySelector('#victor-ai-progress-wrap');
+      const progText = document.querySelector('#victor-ai-status-text');
+      const progPct = document.querySelector('#victor-ai-percent');
+      const progBar = document.querySelector('#victor-ai-progress-bar');
+      const btnGenAi = document.querySelector('#btn-victor-generate-ai');
+      const resultWrap = document.querySelector('#victor-ai-result-wrap');
+      const player = document.querySelector('#victor-ai-video-player');
+      const dlLink = document.querySelector('#victor-ai-download-link');
+
+      if (progWrap) progWrap.style.display = 'block';
+      if (progText && data.message) progText.textContent = data.message;
+      const pct = Math.max(0, Math.min(100, Number(data.percent || 0)));
+      if (progPct) progPct.textContent = `${pct}%`;
+      if (progBar) {
+        progBar.style.width = `${pct}%`;
+        progBar.style.background = data.stage === 'failed' ? '#dc2626' : (data.stage === 'completed' ? '#16a34a' : '#0284c7');
+      }
+
+      if (data.stage === 'completed' && data.videoUrl) {
+        if (btnGenAi) {
+          btnGenAi.disabled = false;
+          btnGenAi.style.opacity = '1';
+          btnGenAi.style.background = '#16a34a';
+          btnGenAi.textContent = 'Video AI Selesai — Buat Video Baru Lagi';
+        }
+        if (resultWrap) resultWrap.style.display = 'block';
+        if (dlLink) dlLink.href = data.videoUrl;
+        if (player) {
+          player.src = data.videoUrl + '?t=' + Date.now();
+          player.load();
+          player.play().catch(() => { });
+        }
+      } else if (data.stage === 'failed') {
+        if (btnGenAi) {
+          btnGenAi.disabled = false;
+          btnGenAi.style.opacity = '1';
+          btnGenAi.style.background = '#dc2626';
+          btnGenAi.textContent = 'Render Gagal — Coba Lagi';
+        }
+      }
     },
     // Dipanggil oleh main.js saat event SSE video_rendered masuk
     refreshAgnesVideoCard(videoUrl) {

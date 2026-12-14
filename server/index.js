@@ -12,6 +12,9 @@ import { renderAutomatedVideo, isFFmpegInstalled } from './video_renderer.js';
 import { generateProductImage } from './image_generator.js';
 import { generateEdgeTTS, VOICES } from './edge_tts.js';
 import { assembleClips } from './clip_assembler.js';
+import { generateFalVideoClips, getFalConfig } from './fal_video.js';
+import { isElevenLabsConfigured } from './voiceover.js';
+import { getMetaPublishConfig, isMetaPublishConfigured, publishToMeta } from './meta_publisher.js';
 
 const { Pool } = pg;
 
@@ -1386,9 +1389,72 @@ Tugasmu sebagai Planner:
   }
 });
 
+async function persistPublishedStatus({ postId, status, facebookPostId = null, instagramPostId = null, error = null }) {
+  try {
+    await pgPool.query('UPDATE social_posts SET status = $1 WHERE id = $2', [status, Number(postId)]);
+  } catch {}
+  const local = localPosts.find((p) => Number(p.id) === Number(postId));
+  if (local) {
+    Object.assign(local, {
+      status,
+      facebook_post_id: facebookPostId,
+      instagram_media_id: instagramPostId,
+      publish_error: error,
+      published_at: new Date().toISOString(),
+    });
+    persistLocalPosts();
+  }
+  broadcastEvent('post_published', {
+    postId: Number(postId),
+    status,
+    facebook_post_id: facebookPostId,
+    instagram_media_id: instagramPostId,
+    error,
+  });
+}
+
+async function triggerSocialPublish(req, post) {
+  const full = (await findPost(post.id)) || post;
+  if (!full.post_url) return { sent: false, reason: 'Post belum punya video' };
+  const baseUrl = publicBaseUrl(req);
+  const videoUrl = /^https?:\/\//.test(full.post_url) ? full.post_url : `${baseUrl}${full.post_url}`;
+  const caption = full.final_content || full.draft_nadia || full.topic || '';
+
+  // Prioritas 1: Direct Meta Graph API v21.0 (Gratis, tanpa perlu n8n)
+  if (isMetaPublishConfigured()) {
+    if (!/^https:\/\//i.test(videoUrl)) {
+      return {
+        sent: false,
+        engine: 'meta_direct',
+        reason: `PUBLIC_BASE_URL harus HTTPS publik agar Meta bisa mengambil MP4 (saat ini: ${videoUrl})`,
+      };
+    }
+    publishToMeta({ videoUrl, caption })
+      .then(async (res) => {
+        const status = res.success ? 'PUBLISHED' : 'PUBLISH_FAILED';
+        await persistPublishedStatus({
+          postId: full.id,
+          status,
+          facebookPostId: res.facebookPostId,
+          instagramPostId: res.instagramPostId,
+          error: res.error,
+        });
+        console.log(`[meta-publish] Post #${full.id} → ${status}`, res);
+      })
+      .catch(async (err) => {
+        await persistPublishedStatus({ postId: full.id, status: 'PUBLISH_FAILED', error: err.message });
+        console.error(`[meta-publish error] Post #${full.id}:`, err.message);
+      });
+    return { sent: true, engine: 'meta_direct', videoUrl };
+  }
+
+  // Prioritas 2: Fallback webhook n8n jika dikonfigurasi
+  return triggerN8nPublish(req, full);
+}
+
 async function triggerN8nPublish(req, post) {
   const webhookUrl = process.env.N8N_PUBLISH_WEBHOOK_URL || '';
-  if (!webhookUrl) return { sent: false, reason: 'N8N_PUBLISH_WEBHOOK_URL belum diisi di .env, posting otomatis dilewati' };
+  if (!webhookUrl) return { sent: false, reason: 'META_PAGE_ACCESS_TOKEN atau N8N_PUBLISH_WEBHOOK_URL belum diisi di .env, posting otomatis dilewati' };
   const full = (await findPost(post.id)) || post;
   if (!full.post_url) return { sent: false, reason: 'Post belum punya video' };
   const baseUrl = publicBaseUrl(req);
@@ -1489,13 +1555,15 @@ app.post('/api/pipeline/approve', requireAccess, async (req, res) => {
       });
     }
 
-    // Setelah approve → minta n8n posting ke Facebook & Instagram
-    const publish = await triggerN8nPublish(req, updatedPost);
+    // Setelah approve → posting langsung via Meta Graph API (atau fallback n8n)
+    const publish = await triggerSocialPublish(req, updatedPost);
 
     res.json({
       success: true,
       message: publish.sent
-        ? `Post #${postId} di-approve & dikirim ke n8n untuk diposting ke Facebook/Instagram.`
+        ? (publish.engine === 'meta_direct'
+            ? `Post #${postId} di-approve & sedang diposting langsung ke Facebook/Instagram via Meta Graph API.`
+            : `Post #${postId} di-approve & dikirim ke n8n untuk diposting ke Facebook/Instagram.`)
         : `Post #${postId} berhasil di-approve! (${publish.reason})`,
       publish,
       post: updatedPost,
@@ -1679,6 +1747,298 @@ app.post('/api/pipeline/upload-video', async (req, res) => {
   } catch (err) {
     console.error('[ugc upload error]', err);
     res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// ---------- Direct AI Video Pipeline di Website (Fal.ai Kling I2V + ElevenLabs + FFmpeg) ----------
+const activeVideoJobs = new Map();
+
+function parseFencedPromptBlocks(md = '') {
+  const blocks = [];
+  const re = /#{1,6}\s*([^\n]*prompt[^\n]*)\r?\n+```[a-zA-Z0-9_-]*\r?\n([\s\S]*?)```/gi;
+  let m;
+  while ((m = re.exec(String(md || ''))) !== null) {
+    const title = m[1].replace(/[*_`]/g, '').trim();
+    const body = m[2].trim();
+    if (body) blocks.push({ title, body });
+  }
+  return blocks;
+}
+
+// Status konfigurasi & daftar foto produk asli (Google Drive / Supabase) untuk UI Meja Victor
+app.get('/api/pipeline/video-config', async (req, res) => {
+  try {
+    const q = String(req.query.q || '').trim();
+    const fal = getFalConfig();
+    const meta = getMetaPublishConfig();
+    const supabaseDefaultImage = getProductImageUrl({}, null) || null;
+    let driveImages = [];
+
+    if (GOOGLE_DRIVE_API_KEY) {
+      try {
+        const assets = await searchGoogleDriveAssets(q || 'flood light 400w', 10);
+        driveImages = (assets.files || [])
+          .filter((f) => /^image\//i.test(f.mimeType || ''))
+          .slice(0, 8)
+          .map((f) => ({
+            id: f.id,
+            name: f.name,
+            path: f.path,
+            url: f.directUrl,
+            thumbUrl: `https://drive.google.com/thumbnail?id=${encodeURIComponent(f.id)}&sz=w320`,
+          }));
+      } catch (e) {
+        console.warn('[video-config drive warning]', e.message);
+      }
+    }
+
+    res.json({
+      success: true,
+      fal,
+      elevenLabs: {
+        configured: isElevenLabsConfigured(),
+        fallback: 'Microsoft Edge-TTS Neural (Gratis)',
+      },
+      metaPublish: {
+        configured: meta.configured,
+        hasFacebook: meta.hasFacebook,
+        hasInstagram: meta.hasInstagram,
+      },
+      supabaseDefaultImage,
+      driveConfigured: Boolean(GOOGLE_DRIVE_API_KEY),
+      driveImages,
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// Generate Video AI 100% langsung di dalam website (tanpa n8n / tanpa copy-paste manual)
+app.post('/api/pipeline/generate-ai-video', requireAccess, async (req, res) => {
+  try {
+    const {
+      postId,
+      scriptText = '',
+      userPrompt = '',
+      productName: inputProductName = '',
+      sceneCount: rawSceneCount,
+      clipDuration = '5',
+      productImageUrl = '',
+      productImageUrls = [],
+    } = req.body || {};
+
+    const falCfg = getFalConfig();
+    if (!falCfg.configured) {
+      return res.status(400).json({
+        success: false,
+        error: 'FAL_KEY belum diisi di file .env. Tambahkan FAL_KEY dari fal.ai lalu restart server.',
+      });
+    }
+
+    // Pastikan ada post di database / localPosts agar bisa direview di Meja Agnes
+    let post = postId ? await findPost(postId) : null;
+    if (!post && localPosts.length) post = localPosts[0];
+    const targetPostId = Number(post?.id || postId || Date.now());
+    const productName = String(inputProductName || post?.topic || 'Navigate LED Flood Light 400W').trim();
+
+    if (activeVideoJobs.has(targetPostId)) {
+      return res.status(409).json({
+        success: false,
+        error: `Render video AI untuk Post #${targetPostId} sedang berjalan. Tunggu hingga selesai.`,
+      });
+    }
+
+    const sceneCount = Math.max(1, Math.min(5, Number(rawSceneCount) || falCfg.defaultScenes || 3));
+    const victorData = findVictorScriptInTasks(productName);
+    const liveScript = String(scriptText || '').trim();
+    const rawScript = liveScript || victorData?.raw || post?.draft_nadia || post?.final_content || '';
+
+    // 1. Susun scene dari chat Victor (fenced prompt blocks → storyboard table → default template)
+    const meta = extractScriptMetadata(rawScript, userPrompt);
+    const fencedBlocks = parseFencedPromptBlocks(liveScript);
+    let scenes = [];
+    let sceneSource = 'default_template';
+
+    if (fencedBlocks.length > 0) {
+      scenes = fencedBlocks.slice(0, sceneCount).map((b, i) => ({
+        scene_number: i + 1,
+        scene_title: b.title || `Scene ${i + 1}`,
+        action_id: b.body,
+        ai_video_prompt_en: b.body,
+        overlay_text: meta.scenes[i]?.overlay_text || (i === 0 ? `${productName.toUpperCase()}` : ''),
+        voiceover_line: meta.scenes[i]?.voiceover_line || '',
+      }));
+      sceneSource = 'victor_prompt_blocks';
+    } else if (meta.scenes.length > 0) {
+      const sliced = meta.scenes.slice(0, sceneCount);
+      const prompts = await buildEnglishVideoPrompts(sliced, productName);
+      scenes = sliced.map((sc, i) => ({ ...sc, scene_number: i + 1, ai_video_prompt_en: prompts[i] }));
+      sceneSource = liveScript ? 'victor_chat' : 'victor_storyboard';
+    } else {
+      const default3 = [
+        {
+          scene_number: 1,
+          scene_title: 'Hook & Pencahayaan Maksimal',
+          action_id: `Sorotan lampu ${productName} menyala terang di area outdoor malam hari, mengubah gelap menjadi terang benderang.`,
+          ai_video_prompt_en: `Cinematic vertical 9:16 commercial video of ${productName}, smooth slow zoom-in as powerful crisp white LED beam turns on outdoors at night, illuminating a dark industrial area brilliantly, realistic lighting, 4k.`,
+          overlay_text: `${productName.slice(0, 42).toUpperCase()}`,
+          voiceover_line: `Butuh penerangan tangguh untuk area luas? Kenalkan ${productName}!`,
+        },
+        {
+          scene_number: 2,
+          scene_title: 'Ketahanan & Kualitas Bodi',
+          action_id: `Close-up bodi kokoh ${productName} dengan rintik hujan menunjukkan ketahanan cuaca dan material premium.`,
+          ai_video_prompt_en: `Macro slow-motion vertical 9:16 commercial product shot of ${productName}, gentle camera pan over heavy-duty black aluminum housing and glowing LED lens under light rain droplets, weatherproof durability, sharp focus, 4k.`,
+          overlay_text: 'TAHAN CUACA • KUALITAS INDUSTRI',
+          voiceover_line: 'Material kokoh tahan cuaca ekstrem dengan cahaya padat, tajam, dan hemat energi.',
+        },
+        {
+          scene_number: 3,
+          scene_title: 'Hero Shot & Call To Action',
+          action_id: `Hero shot ${productName} dengan pencahayaan studio komersial elegan.`,
+          ai_video_prompt_en: `Clean vertical 9:16 commercial hero shot of ${productName}, subtle cinematic orbit camera movement, subtle cyan rim light on sleek dark background, premium industrial lighting advertisement, 4k.`,
+          overlay_text: 'NAVIGATE LIGHTING • HUBUNGI SALES WA',
+          voiceover_line: 'Ready stok proyek & grosir bergaransi resmi. Hubungi tim sales Navigate sekarang!',
+        },
+      ];
+      scenes = default3.slice(0, sceneCount);
+    }
+
+    const fullVO = (meta.fullVO || scenes.map((s) => s.voiceover_line).filter(Boolean).join(' ') || victorData?.voiceover || '').trim();
+    const imagesList = [
+      ...(Array.isArray(productImageUrls) ? productImageUrls : []),
+      ...(productImageUrl ? [productImageUrl] : []),
+    ]
+      .map((u) => String(u || '').trim())
+      .filter(Boolean);
+
+    // Jika user tidak pilih foto spesifik, cek default SUPABASE_PRODUCT_IMAGE_URL jika tersedia
+    if (imagesList.length === 0) {
+      const fallbackImg = getProductImageUrl({}, post);
+      if (fallbackImg) imagesList.push(fallbackImg);
+    }
+
+    const mode = imagesList.length > 0 ? 'image-to-video' : 'text-to-video';
+    const estimatedCostUsd = Number((scenes.length * falCfg.costPer5sUsd * (Number(clipDuration) / 5)).toFixed(2));
+    const jobId = `vid-${targetPostId}-${Date.now()}`;
+    activeVideoJobs.set(targetPostId, { jobId, startedAt: Date.now() });
+
+    // Balas 202 langsung agar koneksi HTTP browser tidak timeout; progres dikirim live via SSE
+    res.status(202).json({
+      success: true,
+      started: true,
+      jobId,
+      postId: targetPostId,
+      sceneCount: scenes.length,
+      durationSeconds: scenes.length * Number(clipDuration || 5),
+      mode,
+      sceneSource,
+      estimatedCostUsd,
+      voiceTarget: isElevenLabsConfigured() ? 'ElevenLabs (auto-fallback Edge-TTS)' : 'Edge-TTS (Gratis)',
+    });
+
+    // Jalankan pipeline produksi secara asinkron penuh di server
+    (async () => {
+      const emitProgress = (payload) => {
+        broadcastEvent('video_progress', { jobId, postId: targetPostId, ...payload });
+      };
+      try {
+        emitProgress({
+          stage: 'starting',
+          percent: 5,
+          message: `Memulai produksi ${scenes.length} scene (${mode === 'image-to-video' ? 'Image-to-Video foto asli' : 'Text-to-Video'})...`,
+        });
+
+        const falResult = await generateFalVideoClips({
+          scenes,
+          productImageUrls: imagesList,
+          clipDuration,
+          onProgress: emitProgress,
+        });
+
+        emitProgress({
+          stage: 'assembling',
+          percent: 82,
+          message: `Semua ${falResult.clips.length} klip selesai! Membuat voiceover & menggabungkan video 9:16...`,
+        });
+
+        const videosDir = fileURLToPath(new URL('../dist/videos', import.meta.url));
+        const assembled = await assembleClips({
+          postId: targetPostId,
+          clips: falResult.clips,
+          voiceoverText: fullVO,
+          videosDir,
+        });
+
+        if (!assembled.success || !assembled.videoUrl) {
+          throw new Error(assembled.error || 'Gagal menggabungkan klip AI dengan FFmpeg.');
+        }
+
+        // Simpan URL video ke PostgreSQL & localPosts (langsung tersedia di Meja Agnes)
+        try {
+          await pgPool.query(
+            `UPDATE social_posts SET post_url = $1, status = CASE WHEN status = 'PUBLISHED' THEN status ELSE 'PENDING_APPROVAL' END WHERE id = $2`,
+            [assembled.videoUrl, targetPostId]
+          );
+        } catch {}
+        const local = localPosts.find((p) => Number(p.id) === targetPostId);
+        if (local) {
+          local.post_url = assembled.videoUrl;
+          if (local.status !== 'PUBLISHED') local.status = 'PENDING_APPROVAL';
+          local.updated_at = new Date().toISOString();
+          persistLocalPosts();
+        } else {
+          localPosts.unshift({
+            id: targetPostId,
+            topic: productName,
+            platform: 'Facebook & Instagram Reels',
+            draft_nadia: rawScript,
+            final_content: post?.final_content || rawScript,
+            post_url: assembled.videoUrl,
+            status: 'PENDING_APPROVAL',
+            created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          });
+          persistLocalPosts();
+        }
+
+        emitProgress({
+          stage: 'completed',
+          percent: 100,
+          videoUrl: assembled.videoUrl,
+          voiceEngine: assembled.voiceEngine,
+          mode: falResult.mode,
+          estimatedCostUsd: falResult.estimatedCostUsd,
+          message: `Video AI selesai! (${assembled.voiceEngine === 'elevenlabs' ? 'Suara ElevenLabs' : 'Suara Edge-TTS'}, estimasi ~$${falResult.estimatedCostUsd})`,
+        });
+
+        broadcastEvent('video_rendered', {
+          postId: targetPostId,
+          videoUrl: assembled.videoUrl,
+          engine: 'fal_direct',
+          voiceEngine: assembled.voiceEngine,
+          mode: falResult.mode,
+        });
+
+        console.log(`[generate-ai-video] Post #${targetPostId} selesai (${falResult.mode}, voice=${assembled.voiceEngine}) → ${assembled.videoUrl}`);
+      } catch (err) {
+        console.error(`[generate-ai-video error] Post #${targetPostId}:`, err.message);
+        broadcastEvent('video_progress', {
+          jobId,
+          postId: targetPostId,
+          stage: 'failed',
+          percent: 0,
+          error: err.message,
+          message: `Gagal: ${err.message}`,
+        });
+        broadcastEvent('video_render_failed', { postId: targetPostId, error: err.message });
+      } finally {
+        activeVideoJobs.delete(targetPostId);
+      }
+    })();
+  } catch (err) {
+    console.error('[generate-ai-video init error]', err);
+    if (!res.headersSent) res.status(500).json({ success: false, error: err.message });
   }
 });
 

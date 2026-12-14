@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { generateEdgeTTS, VOICES } from './edge_tts.js';
+import { generateVoiceover } from './voiceover.js';
 import { getFFmpegBinary } from './video_renderer.js';
 
 const execAsync = promisify(exec);
@@ -64,13 +64,18 @@ export async function assembleClips({ postId, clips, voiceoverText = '', videosD
     const clipPaths = clips.map((_, i) => join(workDir, `clip-${i + 1}.mp4`));
     await Promise.all(clips.map((c, i) => download(c.url, clipPaths[i])));
 
-    // 2. Voiceover (opsional — kalau TTS gagal, video tetap jadi tanpa suara VO)
+    // 2. Voiceover (ElevenLabs dengan auto-fallback Edge-TTS gratis)
     let audioPath = null;
+    let voiceEngine = 'none';
     if (voiceoverText.trim()) {
       const vo = join(workDir, 'voiceover.mp3');
-      const tts = await generateEdgeTTS({ text: voiceoverText, outputPath: vo, voice: VOICES.GADIS }).catch((e) => ({ success: false, error: e.message }));
-      if (tts?.success && existsSync(vo)) audioPath = vo;
-      else console.warn('[clip-assembler] Voiceover dilewati:', tts?.error);
+      const tts = await generateVoiceover({ text: voiceoverText, outputPath: vo }).catch((e) => ({ success: false, error: e.message }));
+      if (tts?.success && existsSync(vo)) {
+        audioPath = vo;
+        voiceEngine = tts.engine || 'edge_tts';
+      } else {
+        console.warn('[clip-assembler] Voiceover dilewati:', tts?.error);
+      }
     }
 
     // Total durasi video = jumlah durasi klip (dibaca dari header "Duration:" FFmpeg)
@@ -121,7 +126,7 @@ export async function assembleClips({ postId, clips, voiceoverText = '', videosD
     }
 
     if (!existsSync(outputPath)) throw new Error('FFmpeg selesai tapi file output tidak ditemukan.');
-    return { success: true, videoUrl: `/videos/${fileName}`, elapsedMs: Date.now() - started, engine: 'fal_kling_n8n' };
+    return { success: true, videoUrl: `/videos/${fileName}`, elapsedMs: Date.now() - started, engine: 'fal_kling_direct', voiceEngine };
   } catch (err) {
     console.error('[clip-assembler error]', err.stderr || err.message);
     return { success: false, error: err.message };

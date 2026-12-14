@@ -550,7 +550,14 @@ $('gate-form').addEventListener('submit', async (e) => {
           });
         }
 
-        // ✅ VIDEO RENDERED: n8n / FFmpeg berhasil attach video → refresh Meja Agnes otomatis
+        // Progres live pembuatan video AI langsung di Meja Victor (Fal.ai + ElevenLabs + FFmpeg)
+        if (data.type === 'video_progress') {
+          if (selectedId === 'victor') {
+            panel.updateVictorVideoProgress(data);
+          }
+        }
+
+        // ✅ VIDEO RENDERED: Fal.ai / n8n / FFmpeg berhasil attach video → refresh Meja Agnes otomatis
         if (data.type === 'video_rendered') {
           const { postId, videoUrl } = data;
           // Tampilkan banner notifikasi video siap
@@ -562,7 +569,7 @@ $('gate-form').addEventListener('submit', async (e) => {
                 <span style="font-size:22px;">🎬</span>
                 <div>
                   <strong style="color:#4ade80;">Video Siap di Meja Review Agnes!</strong><br>
-                  <span style="font-size:12px;color:#cbd5e1;">Post #${postId} — video dari n8n berhasil masuk. Agnes siap mereview.</span>
+                  <span style="font-size:12px;color:#cbd5e1;">Post #${postId} — video AI berhasil selesai. Agnes siap mereview &amp; publish.</span>
                 </div>
               </div>
               <div style="display:flex;align-items:center;gap:6px;flex:none;">
