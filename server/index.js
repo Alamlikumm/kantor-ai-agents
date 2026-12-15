@@ -1822,7 +1822,7 @@ app.post('/api/pipeline/generate-ai-video', requireAccess, async (req, res) => {
       userPrompt = '',
       productName: inputProductName = '',
       sceneCount: rawSceneCount,
-      clipDuration = '5',
+      clipDuration: rawClipDuration,
       productImageUrl = '',
       productImageUrls = [],
     } = req.body || {};
@@ -1848,7 +1848,8 @@ app.post('/api/pipeline/generate-ai-video', requireAccess, async (req, res) => {
       });
     }
 
-    const sceneCount = Math.max(1, Math.min(5, Number(rawSceneCount) || falCfg.defaultScenes || 3));
+    const sceneCount = Math.max(1, Math.min(8, Number(rawSceneCount) || falCfg.defaultScenes || 3));
+    const clipDuration = String(rawClipDuration || falCfg.defaultClipDuration || '5') === '10' ? '10' : '5';
     const victorData = findVictorScriptInTasks(productName);
     const liveScript = String(scriptText || '').trim();
     const rawScript = liveScript || victorData?.raw || post?.draft_nadia || post?.final_content || '';
@@ -1875,7 +1876,7 @@ app.post('/api/pipeline/generate-ai-video', requireAccess, async (req, res) => {
       scenes = sliced.map((sc, i) => ({ ...sc, scene_number: i + 1, ai_video_prompt_en: prompts[i] }));
       sceneSource = liveScript ? 'victor_chat' : 'victor_storyboard';
     } else {
-      const default3 = [
+      const defaultScenesPool = [
         {
           scene_number: 1,
           scene_title: 'Hook & Pencahayaan Maksimal',
@@ -1894,6 +1895,30 @@ app.post('/api/pipeline/generate-ai-video', requireAccess, async (req, res) => {
         },
         {
           scene_number: 3,
+          scene_title: 'Detail Chip LED & Lensa Optik',
+          action_id: `Detail macro modul chip LED dan kaca tempered jernih pada ${productName}.`,
+          ai_video_prompt_en: `Extreme macro vertical 9:16 commercial close-up of ${productName} LED modules glowing behind clear tempered optical glass, crisp reflections, industrial precision build, 4k.`,
+          overlay_text: 'CAHAYA TERANG & MERATA',
+          voiceover_line: 'Sorotan cahaya terang, fokus, dan merata ke seluruh area kerja maupun proyek Anda.',
+        },
+        {
+          scene_number: 4,
+          scene_title: 'Sistem Pendingin & Material Aluminium',
+          action_id: `Kamera orbit halus menyorot bodi aluminium die-cast dan sirip pendingin ${productName}.`,
+          ai_video_prompt_en: `Smooth vertical 9:16 studio orbit around rugged dark aluminum die-cast housing and cooling heatsink fins of ${productName}, clean architectural rim lighting, 4k.`,
+          overlay_text: 'ALUMINIUM DIE-CAST • ANTI PANAS',
+          voiceover_line: 'Bodi aluminium die-cast dengan sirip pendingin tebal menjaga suhu tetap stabil untuk pemakaian jangka panjang.',
+        },
+        {
+          scene_number: 5,
+          scene_title: 'Aplikasi Lapangan & Proyek',
+          action_id: `Pemasangan ${productName} menerangi area gudang, lapangan, atau halaman luas di malam hari.`,
+          ai_video_prompt_en: `Wide vertical 9:16 architectural night shot of ${productName} mounted high illuminating a spacious commercial courtyard and warehouse exterior evenly like daylight, crisp cinematic tone, 4k.`,
+          overlay_text: 'COCOK UNTUK GUDANG, PROYEK & OUTDOOR',
+          voiceover_line: 'Ideal untuk gudang, lapangan, area parkir, hingga proyek komersial skala besar.',
+        },
+        {
+          scene_number: 6,
           scene_title: 'Hero Shot & Call To Action',
           action_id: `Hero shot ${productName} dengan pencahayaan studio komersial elegan.`,
           ai_video_prompt_en: `Clean vertical 9:16 commercial hero shot of ${productName}, subtle cinematic orbit camera movement, subtle cyan rim light on sleek dark background, premium industrial lighting advertisement, 4k.`,
@@ -1901,7 +1926,10 @@ app.post('/api/pipeline/generate-ai-video', requireAccess, async (req, res) => {
           voiceover_line: 'Ready stok proyek & grosir bergaransi resmi. Hubungi tim sales Navigate sekarang!',
         },
       ];
-      scenes = default3.slice(0, sceneCount);
+      scenes = defaultScenesPool.slice(0, sceneCount);
+      if (sceneCount < defaultScenesPool.length && sceneCount >= 3) {
+        scenes[sceneCount - 1] = { ...defaultScenesPool[defaultScenesPool.length - 1], scene_number: sceneCount };
+      }
     }
 
     const fullVO = (meta.fullVO || scenes.map((s) => s.voiceover_line).filter(Boolean).join(' ') || victorData?.voiceover || '').trim();

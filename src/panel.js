@@ -583,7 +583,10 @@ export function createPanel({ onSelect, onClose, onStatus, onNeedCode, isDemo })
       const metaReady = Boolean(videoCfg?.metaPublish?.configured);
       const driveImages = Array.isArray(videoCfg?.driveImages) ? videoCfg.driveImages : [];
       const defaultSceneCount = videoCfg?.fal?.defaultScenes || 3;
+      const defaultClipDuration = videoCfg?.fal?.defaultClipDuration || '5';
       const costPer5s = videoCfg?.fal?.costPer5sUsd || 0.21;
+      const calcTotalSec = (sc, dur) => sc * Number(dur || 5);
+      const calcEstCost = (sc, dur) => (sc * costPer5s * (Number(dur || 5) / 5)).toFixed(2);
 
       const driveOptionsHtml = driveImages.map((img) =>
         `<option value="${escHtml(img.url)}">${escHtml(img.name)} (${escHtml(img.path || 'Drive')})</option>`
@@ -620,20 +623,31 @@ export function createPanel({ onSelect, onClose, onStatus, onNeedCode, isDemo })
 
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
           <div>
-            <label style="display:block;font-size:10.5px;font-weight:700;color:#475569;margin-bottom:3px;">Durasi &amp; Jumlah Scene</label>
+            <label style="display:block;font-size:10.5px;font-weight:700;color:#475569;margin-bottom:3px;">Jumlah Scene</label>
             <select id="victor-scene-count" style="width:100%;padding:7px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:11.5px;background:#fff;color:#0f172a;">
-              <option value="3" ${defaultSceneCount === 3 ? 'selected' : ''}>15 detik (3 Scene • ~$${(3 * costPer5s).toFixed(2)})</option>
-              <option value="5" ${defaultSceneCount === 5 ? 'selected' : ''}>25 detik (5 Scene • ~$${(5 * costPer5s).toFixed(2)})</option>
+              <option value="2" ${defaultSceneCount === 2 ? 'selected' : ''}>2 Scene (Singkat)</option>
+              <option value="3" ${defaultSceneCount === 3 ? 'selected' : ''}>3 Scene (Hemat / Default)</option>
+              <option value="4" ${defaultSceneCount === 4 ? 'selected' : ''}>4 Scene</option>
+              <option value="5" ${defaultSceneCount === 5 ? 'selected' : ''}>5 Scene (Standar Reels)</option>
+              <option value="6" ${defaultSceneCount === 6 ? 'selected' : ''}>6 Scene (Panjang)</option>
             </select>
           </div>
           <div>
-            <label style="display:block;font-size:10.5px;font-weight:700;color:#475569;margin-bottom:3px;">Foto Produk Asli (Image-to-Video)</label>
-            <select id="victor-product-photo" style="width:100%;padding:7px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:11.5px;background:#fff;color:#0f172a;">
-              ${supaOptionHtml}
-              ${driveOptionsHtml}
-              <option value="" ${!supaOptionHtml && !driveOptionsHtml ? 'selected' : ''}>Tanpa Foto (Text-to-Video)</option>
+            <label style="display:block;font-size:10.5px;font-weight:700;color:#475569;margin-bottom:3px;">Durasi per Scene</label>
+            <select id="victor-clip-duration" style="width:100%;padding:7px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:11.5px;background:#fff;color:#0f172a;">
+              <option value="5" ${defaultClipDuration === '5' ? 'selected' : ''}>5 detik / scene (Dinamis • $${costPer5s.toFixed(2)})</option>
+              <option value="10" ${defaultClipDuration === '10' ? 'selected' : ''}>10 detik / scene (Panjang • $${(costPer5s * 2).toFixed(2)})</option>
             </select>
           </div>
+        </div>
+
+        <div style="margin-bottom:8px;">
+          <label style="display:block;font-size:10.5px;font-weight:700;color:#475569;margin-bottom:3px;">Foto Produk Asli (Image-to-Video)</label>
+          <select id="victor-product-photo" style="width:100%;padding:7px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:11.5px;background:#fff;color:#0f172a;">
+            ${supaOptionHtml}
+            ${driveOptionsHtml}
+            <option value="" ${!supaOptionHtml && !driveOptionsHtml ? 'selected' : ''}>Tanpa Foto (Text-to-Video)</option>
+          </select>
         </div>
 
         <div style="display:flex;gap:6px;margin-bottom:10px;">
@@ -642,7 +656,7 @@ export function createPanel({ onSelect, onClose, onStatus, onNeedCode, isDemo })
         </div>
 
         <button type="button" id="btn-victor-generate-ai" style="width:100%;padding:10px 14px;background:${falReady ? '#0284c7' : '#64748b'};color:#fff;border:none;border-radius:8px;font-weight:700;font-size:12.5px;cursor:pointer;box-shadow:0 2px 6px rgba(2,132,199,0.28);">
-          ${falReady ? 'Buat Video AI Langsung di Website (Fal.ai Kling)' : 'Isi FAL_KEY di .env untuk Aktifkan Render Video AI'}
+          ${falReady ? `Buat Video AI — ${calcTotalSec(defaultSceneCount, defaultClipDuration)} detik (~$${calcEstCost(defaultSceneCount, defaultClipDuration)})` : 'Isi FAL_KEY di .env untuk Aktifkan Render Video AI'}
         </button>
 
         <div id="victor-ai-progress-wrap" style="display:none;margin-top:10px;padding:10px;background:#fff;border:1px solid #cbd5e1;border-radius:8px;">
@@ -712,13 +726,25 @@ export function createPanel({ onSelect, onClose, onStatus, onNeedCode, isDemo })
 
       // Tombol utama: Buat Video AI Langsung di Website
       const btnGenAi = card.querySelector('#btn-victor-generate-ai');
+      const sceneSel = card.querySelector('#victor-scene-count');
+      const durSel = card.querySelector('#victor-clip-duration');
       const progWrap = card.querySelector('#victor-ai-progress-wrap');
       const progText = card.querySelector('#victor-ai-status-text');
       const progPct = card.querySelector('#victor-ai-percent');
       const progBar = card.querySelector('#victor-ai-progress-bar');
 
+      const syncGenLabel = () => {
+        if (!btnGenAi || !falReady || btnGenAi.disabled) return;
+        const sc = Number(sceneSel?.value || 3);
+        const dur = durSel?.value || '5';
+        btnGenAi.textContent = `Buat Video AI — ${calcTotalSec(sc, dur)} detik (~$${calcEstCost(sc, dur)})`;
+      };
+      sceneSel?.addEventListener('change', syncGenLabel);
+      durSel?.addEventListener('change', syncGenLabel);
+
       btnGenAi?.addEventListener('click', async () => {
-        const sceneCount = Number(card.querySelector('#victor-scene-count')?.value || 3);
+        const sceneCount = Number(sceneSel?.value || 3);
+        const clipDuration = durSel?.value === '10' ? '10' : '5';
         const customUrl = (card.querySelector('#victor-custom-photo-url')?.value || '').trim();
         const selectedPhoto = customUrl || (card.querySelector('#victor-product-photo')?.value || '').trim();
         const scriptText = getLatestVictorText();
@@ -726,7 +752,7 @@ export function createPanel({ onSelect, onClose, onStatus, onNeedCode, isDemo })
 
         btnGenAi.disabled = true;
         btnGenAi.style.opacity = '0.7';
-        btnGenAi.textContent = 'Mengirim ke Fal.ai Kling...';
+        btnGenAi.textContent = `Mengirim ${sceneCount} scene × ${clipDuration} dtk ke Fal.ai...`;
         if (progWrap) progWrap.style.display = 'block';
         if (progText) progText.textContent = 'Menyiapkan naskah & prompt video...';
         if (progPct) progPct.textContent = '5%';
@@ -741,6 +767,7 @@ export function createPanel({ onSelect, onClose, onStatus, onNeedCode, isDemo })
               scriptText,
               userPrompt,
               sceneCount,
+              clipDuration,
               productImageUrl: selectedPhoto,
             }),
           });
@@ -749,14 +776,14 @@ export function createPanel({ onSelect, onClose, onStatus, onNeedCode, isDemo })
             throw new Error(d.error || `HTTP ${res.status}`);
           }
           if (progText) {
-            progText.textContent = `Render ${d.sceneCount} scene (${d.mode}, ~$${d.estimatedCostUsd}) sedang berjalan (±2–4 menit)...`;
+            progText.textContent = `Render ${d.sceneCount} scene × ${clipDuration} dtk (${d.durationSeconds} dtk total, ${d.mode}, ~$${d.estimatedCostUsd}) sedang berjalan...`;
           }
           if (progPct) progPct.textContent = '12%';
           if (progBar) progBar.style.width = '12%';
         } catch (err) {
           btnGenAi.disabled = false;
           btnGenAi.style.opacity = '1';
-          btnGenAi.textContent = 'Buat Video AI Langsung di Website (Fal.ai Kling)';
+          syncGenLabel();
           if (progText) progText.textContent = 'Gagal: ' + err.message;
           if (progBar) { progBar.style.width = '100%'; progBar.style.background = '#dc2626'; }
         }

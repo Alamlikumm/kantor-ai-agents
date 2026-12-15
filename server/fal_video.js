@@ -13,12 +13,14 @@ export function getFalConfig() {
   const key = (process.env.FAL_KEY || '').trim();
   const i2vModel = (process.env.FAL_I2V_MODEL || DEFAULT_I2V_MODEL).trim();
   const t2vModel = (process.env.FAL_T2V_MODEL || process.env.FAL_VIDEO_MODEL || DEFAULT_T2V_MODEL).trim();
-  const defaultScenes = Math.max(1, Math.min(5, Number(process.env.FAL_DEFAULT_SCENES) || 3));
+  const defaultScenes = Math.max(1, Math.min(8, Number(process.env.FAL_DEFAULT_SCENES) || 3));
+  const defaultClipDuration = String(process.env.FAL_CLIP_DURATION || '5') === '10' ? '10' : '5';
   return {
     configured: Boolean(key),
     i2vModel,
     t2vModel,
     defaultScenes,
+    defaultClipDuration,
     costPer5sUsd: /\/pro\//i.test(i2vModel) ? 0.35 : 0.21,
   };
 }
