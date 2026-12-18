@@ -30,8 +30,14 @@ export function clearHistory(id) {
   persist();
 }
 
-export const getCode = () => safe.get(KEY_CODE) || '';
-export const setCode = (c) => (c ? safe.set(KEY_CODE, c) : safe.del(KEY_CODE));
+let sessionCode = '';
+safe.del(KEY_CODE);
+
+export const getCode = () => sessionCode;
+export const setCode = (c) => {
+  sessionCode = c ? String(c).trim() : '';
+  safe.del(KEY_CODE);
+};
 
 export async function fetchConfig() {
   try {

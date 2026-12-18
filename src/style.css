@@ -234,7 +234,7 @@ body.chatting #panel { transform: none; opacity: 1; pointer-events: auto; }
 .panel-foot { font-size: 11px; color: var(--ink-soft); text-align: center; padding: 0 14px calc(10px + var(--safe-b)); }
 
 /* ---------- Gate & loading ---------- */
-.gate { position: fixed; inset: 0; z-index: 20; background: rgba(20, 28, 45, .45); backdrop-filter: blur(6px); display: grid; place-items: center; padding: 16px; }
+.gate { position: fixed; inset: 0; z-index: 20000; background: rgba(15, 23, 42, .72); backdrop-filter: blur(10px); display: grid; place-items: center; padding: 16px; }
 .gate-card { background: #fff; border-radius: 20px; padding: 24px; width: min(380px, 100%); box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 10px; }
 .gate-card h2 { margin: 0; font-size: 19px; }
 .gate-card p { margin: 0; font-size: 13.5px; color: var(--ink-soft); }

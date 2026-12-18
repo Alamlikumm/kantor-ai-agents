@@ -1,4 +1,4 @@
-import 'dotenv/config';
+import dotenv from 'dotenv';
 import express from 'express';
 import OpenAI from 'openai';
 import Anthropic from '@anthropic-ai/sdk';
@@ -6,6 +6,12 @@ import pg from 'pg';
 import { timingSafeEqual } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+
+const envPath = fileURLToPath(new URL('../.env', import.meta.url));
+const dotenvResult = dotenv.config({ path: envPath });
+if (!(process.env.ACCESS_CODE || '').trim() && dotenvResult.parsed?.ACCESS_CODE) {
+  process.env.ACCESS_CODE = dotenvResult.parsed.ACCESS_CODE;
+}
 import { agentById, AGENTS } from '../shared/roster.js';
 import { buildSystemPrompt } from './prompts.js';
 import { renderAutomatedVideo, isFFmpegInstalled } from './video_renderer.js';

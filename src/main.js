@@ -303,29 +303,20 @@ $('gate-form').addEventListener('submit', async (e) => {
   banner.hidden = !(config.offline || (config.demo && selectedId));
   let accessReady = !config.needsCode;
   if (config.needsCode) {
-    const saved = getCode();
-    if (!saved) {
-      showGate('');
-    } else {
-      try {
-        const vr = await fetch('/api/verify', { headers: { 'x-access-code': saved } });
-        if (vr.ok) {
-          accessReady = true;
-        } else {
-          setCode('');
-          showGate('');
-        }
-      } catch {
-        showGate('Tidak bisa menghubungi server.');
-      }
-    }
+    setCode('');
+    showGate('');
   }
 
   // buka karyawan dari URL, mis. https://office.domain.com/#agnes?review=12
   const rawHash = location.hash.slice(1);
   const hashId = decodeURIComponent(rawHash.split('?')[0]);
-  if (hashId && byId.has(hashId)) selectAgent(hashId);
-  else goTo('overview');
+  if (accessReady) {
+    if (hashId && byId.has(hashId)) selectAgent(hashId);
+    else goTo('overview');
+  } else {
+    stage.focus('overview');
+    markChip('overview');
+  }
 
   const hide = () => {
     if (stage.frames < 3) return requestAnimationFrame(hide);
@@ -693,7 +684,8 @@ $('gate-form').addEventListener('submit', async (e) => {
   onAccessGranted = () => {
     fetchServerTasks();
     connectEvents();
-    if (selectedId) panel.open(selectedId);
+    if (hashId && byId.has(hashId)) selectAgent(hashId);
+    else if (selectedId) panel.open(selectedId);
   };
 
   updateTasksUI();
