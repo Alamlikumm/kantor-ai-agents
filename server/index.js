@@ -23,7 +23,7 @@ const PORT = Number(process.env.PORT || 3001);
 const ROUTER_BASE_URL = process.env.ROUTER_BASE_URL || process.env.OPENAI_BASE_URL || 'https://router.ai-feihong.my.id/v1';
 const ROUTER_API_KEY = process.env.ROUTER_API_KEY || process.env.OPENAI_API_KEY || '';
 const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY || '';
-const ACCESS_CODE = process.env.ACCESS_CODE || '';
+const ACCESS_CODE = (process.env.ACCESS_CODE || '').trim();
 const MODEL_LEADER = process.env.MODEL_LEADER || 'my-combo';
 const MODEL_TEAM = process.env.MODEL_TEAM || 'my-combo';
 const MAX_TOKENS = Number(process.env.MAX_TOKENS || 1500);
@@ -101,7 +101,7 @@ function safeEqual(a, b) {
 
 function requireAccess(req, res, next) {
   if (!ACCESS_CODE) return next();
-  if (safeEqual(req.get('x-access-code') || '', ACCESS_CODE)) return next();
+  if (safeEqual((req.get('x-access-code') || '').trim(), ACCESS_CODE)) return next();
   res.status(401).json({ error: 'Kode akses salah atau belum diisi.' });
 }
 
@@ -632,8 +632,8 @@ function publicBaseUrl(req) {
 
 function checkCallbackAccess(req) {
   if (!ACCESS_CODE) return true;
-  const passed = req.get('x-access-code') || req.body?.access_code || req.body?.accessCode || req.query?.access_code;
-  return safeEqual(passed || '', ACCESS_CODE);
+  const passed = String(req.get('x-access-code') || req.body?.access_code || req.body?.accessCode || req.query?.access_code || '').trim();
+  return safeEqual(passed, ACCESS_CODE);
 }
 
 async function findPost(postId) {
@@ -1026,8 +1026,8 @@ app.get('/api/config', (req, res) => {
 
 app.get('/api/verify', requireAccess, (req, res) => res.json({ ok: true }));
 
-// Endpoint riwayat tugas antar-agen (Terbuka untuk sinkronisasi Web 3D tanpa blokir 401)
-app.get('/api/agent/tasks', (req, res) => {
+// Endpoint riwayat tugas antar-agen
+app.get('/api/agent/tasks', requireAccess, (req, res) => {
   res.json({ success: true, count: interAgentTasks.length, tasks: interAgentTasks });
 });
 
@@ -1717,7 +1717,7 @@ app.post('/api/pipeline/mark-published', async (req, res) => {
 });
 
 // 4b2. Endpoint Upload Video AI UGC Langsung (MP4 dari Hedra / Kling / CapCut)
-app.post('/api/pipeline/upload-video', async (req, res) => {
+app.post('/api/pipeline/upload-video', requireAccess, async (req, res) => {
   try {
     const { postId, videoBase64 } = req.body;
     if (!postId || !videoBase64) {
@@ -1766,7 +1766,7 @@ function parseFencedPromptBlocks(md = '') {
 }
 
 // Status konfigurasi & daftar foto produk asli (Google Drive / Supabase) untuk UI Meja Victor
-app.get('/api/pipeline/video-config', async (req, res) => {
+app.get('/api/pipeline/video-config', requireAccess, async (req, res) => {
   try {
     const q = String(req.query.q || '').trim();
     const fal = getFalConfig();
@@ -2071,7 +2071,7 @@ app.post('/api/pipeline/generate-ai-video', requireAccess, async (req, res) => {
 });
 
 // 4d. Endpoint Kirim Naskah & Prompt Video AI ke n8n (Production Pipeline)
-app.post('/api/pipeline/send-to-n8n', async (req, res) => {
+app.post('/api/pipeline/send-to-n8n', requireAccess, async (req, res) => {
   try {
     const {
       postId = 1795490268558,
@@ -2361,7 +2361,7 @@ app.get('/api/ugc/materials', async (req, res) => {
 });
 
 // 4c. Endpoint Render Video Manual / On-Demand via FFmpeg Gratis
-app.post('/api/pipeline/render-video', async (req, res) => {
+app.post('/api/pipeline/render-video', requireAccess, async (req, res) => {
   try {
     const { postId, duration = 25 } = req.body;
     if (!postId) {
@@ -2429,6 +2429,9 @@ app.post('/api/pipeline/render-video', async (req, res) => {
 // ---------- Live Events & Sales Inquiry System ----------
 const sseClients = new Set();
 app.get('/api/events', (req, res) => {
+  if (!checkCallbackAccess(req)) {
+    return res.status(401).json({ error: 'Kode akses salah atau belum diisi.' });
+  }
   res.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
     'Cache-Control': 'no-cache, no-transform',
@@ -2604,7 +2607,7 @@ app.get('/api/sales/leads', requireAccess, async (req, res) => {
 });
 
 // Endpoint Ambil Detail Konten Spesifik untuk Meja Agnes
-app.get('/api/pipeline/post/:id', async (req, res) => {
+app.get('/api/pipeline/post/:id', requireAccess, async (req, res) => {
   try {
     const postId = Number(req.params.id);
     if (!postId) return res.status(400).json({ success: false, error: 'ID tidak valid.' });
@@ -2637,7 +2640,7 @@ app.get('/api/pipeline/post/:id', async (req, res) => {
 });
 
 // Endpoint Ambil Daftar Konten Pending Approval untuk Meja Agnes
-app.get('/api/pipeline/pending', async (req, res) => {
+app.get('/api/pipeline/pending', requireAccess, async (req, res) => {
   try {
     try {
       const r = await pgPool.query(

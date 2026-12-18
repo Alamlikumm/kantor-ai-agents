@@ -198,7 +198,9 @@ export function createPanel({ onSelect, onClose, onStatus, onNeedCode, isDemo })
 
       let post = null;
       if (targetId) {
-        const res = await fetch(`/api/pipeline/post/${targetId}`);
+        const res = await fetch(`/api/pipeline/post/${targetId}`, {
+          headers: { 'x-access-code': getCode() },
+        });
         if (res.ok) {
           const d = await res.json();
           post = d.post;
@@ -206,7 +208,9 @@ export function createPanel({ onSelect, onClose, onStatus, onNeedCode, isDemo })
       }
 
       if (!post) {
-        const res = await fetch('/api/pipeline/pending');
+        const res = await fetch('/api/pipeline/pending', {
+          headers: { 'x-access-code': getCode() },
+        });
         if (res.ok) {
           const d = await res.json();
           post = d.posts?.[0] || null;
@@ -375,7 +379,7 @@ export function createPanel({ onSelect, onClose, onStatus, onNeedCode, isDemo })
           try {
             const res = await fetch('/api/pipeline/upload-video', {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers: { 'Content-Type': 'application/json', 'x-access-code': getCode() },
               body: JSON.stringify({ postId: post.id, videoBase64: reader.result }),
             });
             const data = await res.json();
@@ -529,7 +533,9 @@ export function createPanel({ onSelect, onClose, onStatus, onNeedCode, isDemo })
 
       let postId = 1795490268558;
       try {
-        const res = await fetch('/api/pipeline/pending');
+        const res = await fetch('/api/pipeline/pending', {
+          headers: { 'x-access-code': getCode() },
+        });
         if (res.ok) {
           const d = await res.json();
           if (d.posts?.[0]?.id) postId = d.posts[0].id;
@@ -548,7 +554,9 @@ export function createPanel({ onSelect, onClose, onStatus, onNeedCode, isDemo })
       let videoCfg = null;
       try {
         const q = encodeURIComponent(getLatestUserPrompt().slice(0, 80));
-        const cfgRes = await fetch(`/api/pipeline/video-config${q ? `?q=${q}` : ''}`);
+        const cfgRes = await fetch(`/api/pipeline/video-config${q ? `?q=${q}` : ''}`, {
+          headers: { 'x-access-code': getCode() },
+        });
         if (cfgRes.ok) videoCfg = await cfgRes.json();
       } catch { }
 
@@ -706,7 +714,9 @@ export function createPanel({ onSelect, onClose, onStatus, onNeedCode, isDemo })
         btnSearchDrive.disabled = true;
         btnSearchDrive.textContent = 'Mencari...';
         try {
-          const r = await fetch(`/api/pipeline/video-config?q=${encodeURIComponent(kw)}`);
+          const r = await fetch(`/api/pipeline/video-config?q=${encodeURIComponent(kw)}`, {
+            headers: { 'x-access-code': getCode() },
+          });
           const d = await r.json();
           const imgs = d.driveImages || [];
           if (imgs.length && photoSelect) {

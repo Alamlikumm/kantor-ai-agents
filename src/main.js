@@ -259,6 +259,8 @@ addEventListener('resize', () => requestAnimationFrame(setInset));
 mobile.addEventListener?.('change', () => requestAnimationFrame(setInset));
 
 // ---------- gate kode akses ----------
+let onAccessGranted = null;
+
 function showGate(msg) {
   $('gate').hidden = false;
   const err = $('gate-error');
@@ -277,6 +279,7 @@ $('gate-form').addEventListener('submit', async (e) => {
       setCode(code);
       $('gate').hidden = true;
       $('gate-input').value = '';
+      onAccessGranted?.();
       return;
     }
     showGate(r.status === 401 ? 'Kode salah.' : 'Server menolak. Coba lagi.');
@@ -298,7 +301,25 @@ $('gate-form').addEventListener('submit', async (e) => {
     banner.textContent = 'Mode demo: server belum punya ANTHROPIC_API_KEY, jadi jawaban hanya contoh.';
   }
   banner.hidden = !(config.offline || (config.demo && selectedId));
-  if (config.needsCode && !getCode()) showGate('');
+  let accessReady = !config.needsCode;
+  if (config.needsCode) {
+    const saved = getCode();
+    if (!saved) {
+      showGate('');
+    } else {
+      try {
+        const vr = await fetch('/api/verify', { headers: { 'x-access-code': saved } });
+        if (vr.ok) {
+          accessReady = true;
+        } else {
+          setCode('');
+          showGate('');
+        }
+      } catch {
+        showGate('Tidak bisa menghubungi server.');
+      }
+    }
+  }
 
   // buka karyawan dari URL, mis. https://office.domain.com/#agnes?review=12
   const rawHash = location.hash.slice(1);
@@ -419,12 +440,18 @@ $('gate-form').addEventListener('submit', async (e) => {
     } catch {}
   }
 
-  updateTasksUI();
-  fetchServerTasks();
-
   // ---------- Live Events (Inquiry Sales Sean & WhatsApp) ----------
-  try {
-    const es = new EventSource('/api/events');
+  let activeEventSource = null;
+  function connectEvents() {
+    if (activeEventSource) {
+      activeEventSource.close();
+      activeEventSource = null;
+    }
+    try {
+      const code = getCode();
+      const eventsUrl = code ? `/api/events?access_code=${encodeURIComponent(code)}` : '/api/events';
+      const es = new EventSource(eventsUrl);
+      activeEventSource = es;
     es.onmessage = (e) => {
       try {
         const data = JSON.parse(e.data);
@@ -660,7 +687,20 @@ $('gate-form').addEventListener('submit', async (e) => {
         }
       } catch (err) {}
     };
-  } catch (err) {}
+    } catch (err) {}
+  }
+
+  onAccessGranted = () => {
+    fetchServerTasks();
+    connectEvents();
+    if (selectedId) panel.open(selectedId);
+  };
+
+  updateTasksUI();
+  if (accessReady) {
+    fetchServerTasks();
+    connectEvents();
+  }
 })();
 
 window.__kantor = { stage, selectAgent, goTo };
