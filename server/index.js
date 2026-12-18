@@ -91,6 +91,11 @@ const app = express();
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+app.use((err, req, res, next) => {
+  if (err?.type === 'entity.parse.failed') return res.status(400).json({ error: 'Format JSON tidak valid.' });
+  if (err?.type === 'entity.too.large') return res.status(413).json({ error: 'Ukuran payload melebihi batas.' });
+  next(err);
+});
 
 // ---------- Pembatas: akses, rate limit per IP, batas harian ----------
 function safeEqual(a, b) {
@@ -1021,10 +1026,14 @@ function triggerInterAgentTasks(fromAgent, text) {
 
 // ---------- API ----------
 app.get('/api/config', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   res.json({ demo: DEMO, needsCode: Boolean(ACCESS_CODE) });
 });
 
-app.get('/api/verify', requireAccess, (req, res) => res.json({ ok: true }));
+app.get('/api/verify', requireAccess, (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ ok: true });
+});
 
 // Endpoint riwayat tugas antar-agen
 app.get('/api/agent/tasks', requireAccess, (req, res) => {

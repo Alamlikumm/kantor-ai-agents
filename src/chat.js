@@ -35,7 +35,7 @@ export const setCode = (c) => (c ? safe.set(KEY_CODE, c) : safe.del(KEY_CODE));
 
 export async function fetchConfig() {
   try {
-    const r = await fetch('/api/config');
+    const r = await fetch('/api/config', { cache: 'no-store' });
     if (!r.ok) throw new Error('config');
     return await r.json();
   } catch {
